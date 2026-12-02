@@ -53,9 +53,10 @@ services:
       retries: 20
 
   mattermost:
-    # Must satisfy plugin.json's min_server_version. Only amd64 images are
-    # published; on Apple silicon Docker Desktop runs them under emulation.
-    image: ${MM_IMAGE:-mattermost/mattermost-enterprise-edition:12.0}
+    # Must satisfy plugin.json's min_server_version and match the latest-supported
+    # image in .github/workflows/e2e.yml. Only amd64 images are published; on
+    # Apple silicon Docker Desktop runs them under emulation.
+    image: ${MM_IMAGE:-mattermost/mattermost-enterprise-edition:release-12.1}
     platform: linux/amd64
     depends_on:
       postgres:

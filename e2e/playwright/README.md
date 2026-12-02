@@ -31,6 +31,8 @@ make e2e    # build the plugin bundle, install deps, run the suite
 make e2e-env-down    # stop and wipe the server
 ```
 
+The server defaults to `mattermost/mattermost-enterprise-edition:release-12.1`, the latest supported release. CI also runs `release-12.0`, the plugin's minimum server version. Set `MM_IMAGE` before `make e2e-env-up` to test another image.
+
 Or from this directory, after `make dist` and `make e2e-env-up`:
 
 ```sh

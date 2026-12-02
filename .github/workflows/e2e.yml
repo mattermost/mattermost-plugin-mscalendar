@@ -5,6 +5,9 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+  push:
+    branches:
+      - release-*
   workflow_dispatch:
 
 permissions: {}
@@ -15,16 +18,25 @@ concurrency:
 
 jobs:
   playwright:
-    name: Playwright against the fake Microsoft services
+    name: Playwright against the fake Microsoft services (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: min-server
+            image: mattermost/mattermost-enterprise-edition:release-12.0
+          - name: latest-supported
+            image: mattermost/mattermost-enterprise-edition:release-12.1
     defaults:
       run:
         shell: bash
     env:
       E2E_DIR: e2e/playwright
+      MM_IMAGE: ${{ matrix.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -88,7 +100,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-results-${{ github.run_id }}-${{ github.run_attempt }}
+          name: e2e-results-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: e2e/playwright/results
           retention-days: 14
 
