@@ -188,6 +188,21 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 	timeFormat := TimeFormatForUser(processor.Env, creator.MattermostUserID)
 
 	if prior != nil {
+		if !creator.Settings.ReceiveEventUpdates {
+			// Keep the stored copy current so a later opt-in diffs against
+			// the latest version, but don't notify about the update.
+			prior.Remote = n.Event
+			if err = processor.Store.StoreUserEvent(creator.MattermostUserID, prior); err != nil {
+				return err
+			}
+			processor.Logger.With(bot.LogContext{
+				"MattermostUserID": creator.MattermostUserID,
+				"SubscriptionID":   n.SubscriptionID,
+				"EventICalUID":     n.Event.ICalUID,
+			}).Debugf("webhook notification: event update notifications disabled for user.")
+			return nil
+		}
+
 		var changed bool
 		changed, sa = processor.updatedEventSlackAttachment(n, prior.Remote, timezone, timeFormat)
 		if !changed {

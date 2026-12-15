@@ -32,6 +32,23 @@ type Event struct {
 	IsCancelled                bool                 `json:"isCancelled,omitempty"`
 	IsAllDay                   bool                 `json:"isAllDay,omitempty"`
 	ResponseRequested          bool                 `json:"responseRequested,omitempty"`
+	Type                       string               `json:"type,omitempty"`
+	Recurrence                 *PatternedRecurrence `json:"recurrence,omitempty"`
+}
+
+// EventTypeSeriesMaster is the Graph event type of the master event of a recurring series.
+const EventTypeSeriesMaster = "seriesMaster"
+
+// RecurrenceRangeTypeEndDate is the recurrence range type for series that end on a specific date.
+const RecurrenceRangeTypeEndDate = "endDate"
+
+type PatternedRecurrence struct {
+	Range *RecurrenceRange `json:"range,omitempty"`
+}
+
+type RecurrenceRange struct {
+	Type    string `json:"type,omitempty"`
+	EndDate string `json:"endDate,omitempty"` // yyyy-mm-dd
 }
 
 type ItemBody struct {

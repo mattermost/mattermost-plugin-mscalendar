@@ -45,7 +45,7 @@ func (tzOpt showTimezoneOption) Apply(event remote.Event, attachment *model.Mess
 	)
 	attachment.Fallback = fmt.Sprintf(
 		"%s\n%s - %s (%s)",
-		attachment.Title,
+		EnsureSubject(event.Subject),
 		event.Start.In(tzOpt.timezone).Time().Format(tf),
 		event.End.In(tzOpt.timezone).Time().Format(tf),
 		tzOpt.timezone,
@@ -86,7 +86,7 @@ func (opt timeFormatOption) Apply(event remote.Event, attachment *model.MessageA
 	}
 
 	attachment.Text = fmt.Sprintf("%s - %s", start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
-	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", attachment.Title, start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
+	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
 }
 
 func TimeFormatOption(timeFormat string, timezone ...string) Option {
@@ -290,7 +290,7 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 		Text:      fmt.Sprintf("%s - %s", event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 		Fields:    fields,
 		Actions:   actions,
-		Fallback:  fmt.Sprintf("%s\n%s - %s", MarkdownToHTMLEntities(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
+		Fallback:  fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 	}
 
 	for _, opt := range options {

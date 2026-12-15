@@ -5,6 +5,7 @@ package engine
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,17 +17,36 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+// dividerRegexp matches separator lines such as the long row of underscores
+// Microsoft Teams puts around the meeting join information.
+var dividerRegexp = regexp.MustCompile(`[_\-=*~]{5,}`)
+
+var whitespaceRegexp = regexp.MustCompile(`\s+`)
+
+// cleanBodyPreview strips decorative divider lines and collapses whitespace.
+func cleanBodyPreview(text string) string {
+	text = dividerRegexp.ReplaceAllString(text, " ")
+	return strings.TrimSpace(whitespaceRegexp.ReplaceAllString(text, " "))
+}
+
+// notificationFallback builds the plain-text summary used for push and
+// desktop notifications. It must not contain markdown or HTML entities,
+// since those clients display it verbatim.
+func notificationFallback(prefix string, event *remote.Event, when string) string {
+	fallback := prefix + ": " + views.EnsureSubject(event.Subject)
+	if when != "" {
+		fallback += " · " + when
+	}
+	return fallback
+}
+
 func (processor *notificationProcessor) newSlackAttachment(n *remote.Notification) *model.MessageAttachment {
-	title := views.EnsureSubject(n.Event.Subject)
-	titleLink := n.Event.Weblink
-	text := n.Event.BodyPreview
 	return &model.MessageAttachment{
 		AuthorName: n.Event.Organizer.EmailAddress.Name,
 		AuthorLink: "mailto:" + n.Event.Organizer.EmailAddress.Address,
-		TitleLink:  titleLink,
-		Title:      title,
-		Text:       views.MarkdownToHTMLEntities(text),
-		Fallback:   fmt.Sprintf("[%s](%s): %s", title, titleLink, views.MarkdownToHTMLEntities(text)),
+		TitleLink:  n.Event.Weblink,
+		Title:      views.EnsureSubject(n.Event.Subject),
+		Text:       views.MarkdownToHTMLEntities(cleanBodyPreview(n.Event.BodyPreview)),
 	}
 }
 
@@ -35,6 +55,7 @@ func (processor *notificationProcessor) newEventSlackAttachment(n *remote.Notifi
 	sa.Title = "(new) " + sa.Title
 
 	fields := eventToFields(n.Event, timezone, timeFormat...)
+	sa.Fallback = notificationFallback("New event", n.Event, strings.Join(fields[FieldWhen].Strings(), ", "))
 	for _, k := range notificationFieldOrder {
 		v := fields[k]
 
@@ -78,6 +99,8 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 	if !hasImportantChanges {
 		return false, nil
 	}
+
+	sa.Fallback = notificationFallback("Updated event", n.Event, strings.Join(newFields[FieldWhen].Strings(), ", "))
 
 	for _, k := range added {
 		if !isImportantChange(k) {
