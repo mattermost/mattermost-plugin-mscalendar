@@ -180,6 +180,17 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 		return err
 	}
 
+	if prior != nil && !creator.Settings.ReceiveEventUpdates {
+		// Keep the stored copy current so a later opt-in diffs against the
+		// latest version, but don't notify about the update.
+		processor.Logger.With(bot.LogContext{
+			"MattermostUserID": creator.MattermostUserID,
+			"SubscriptionID":   n.SubscriptionID,
+			"EventICalUID":     n.Event.ICalUID,
+		}).Debugf("webhook notification: event update notifications disabled for user.")
+		return processor.storeLatestEvent(creator.MattermostUserID, prior, n.Event)
+	}
+
 	mailSettings, err := client.GetMailboxSettings(sub.Remote.CreatorID)
 	if err != nil {
 		return err
@@ -188,21 +199,6 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 	timeFormat := TimeFormatForUser(processor.Env, creator.MattermostUserID)
 
 	if prior != nil {
-		if !creator.Settings.ReceiveEventUpdates {
-			// Keep the stored copy current so a later opt-in diffs against
-			// the latest version, but don't notify about the update.
-			prior.Remote = n.Event
-			if err = processor.Store.StoreUserEvent(creator.MattermostUserID, prior); err != nil {
-				return err
-			}
-			processor.Logger.With(bot.LogContext{
-				"MattermostUserID": creator.MattermostUserID,
-				"SubscriptionID":   n.SubscriptionID,
-				"EventICalUID":     n.Event.ICalUID,
-			}).Debugf("webhook notification: event update notifications disabled for user.")
-			return nil
-		}
-
 		var changed bool
 		changed, sa = processor.updatedEventSlackAttachment(n, prior.Remote, timezone, timeFormat)
 		if !changed {
@@ -212,8 +208,10 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 				"ChangeType":       n.ChangeType,
 				"EventID":          n.Event.ID,
 				"EventICalUID":     n.Event.ICalUID,
-			}).Debugf("webhook notification: no changes detected in event.")
-			return nil
+			}).Debugf("webhook notification: no notable changes detected in event.")
+			// Still store the latest version, so changes that don't notify
+			// (such as a recurrence extension) refresh the stored copy and its expiry.
+			return processor.storeLatestEvent(creator.MattermostUserID, prior, n.Event)
 		}
 	} else {
 		sa = processor.newEventSlackAttachment(n, timezone, timeFormat)
@@ -225,8 +223,7 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 		return err
 	}
 
-	prior.Remote = n.Event
-	err = processor.Store.StoreUserEvent(creator.MattermostUserID, prior)
+	err = processor.storeLatestEvent(creator.MattermostUserID, prior, n.Event)
 	if err != nil {
 		return err
 	}
@@ -237,4 +234,9 @@ func (processor *notificationProcessor) processNotification(n *remote.Notificati
 	}).Debugf("Notified: %s.", sa.Title)
 
 	return nil
+}
+
+func (processor *notificationProcessor) storeLatestEvent(mattermostUserID string, stored *store.Event, latest *remote.Event) error {
+	stored.Remote = latest
+	return processor.Store.StoreUserEvent(mattermostUserID, stored)
 }

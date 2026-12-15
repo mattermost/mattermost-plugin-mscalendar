@@ -36,6 +36,7 @@ func TestCleanBodyPreview(t *testing.T) {
 		"dashes and equals":  {in: "Agenda\n-----\nItems\n=====", want: "Agenda Items"},
 		"empty stays empty":  {in: "", want: ""},
 		"plain text kept as": {in: "Weekly sync", want: "Weekly sync"},
+		"embedded run kept":  {in: "Access code: abc-----def", want: "Access code: abc-----def"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, tc.want, cleanBodyPreview(tc.in))
@@ -79,12 +80,15 @@ func TestProcessNotificationEventUpdates(t *testing.T) {
 	for name, tc := range map[string]struct {
 		receiveUpdates bool
 		priorExists    bool
+		priorSubject   string
 		expectDM       bool
 	}{
 		"new event, updates off":     {receiveUpdates: false, priorExists: false, expectDM: true},
-		"updated event, updates off": {receiveUpdates: false, priorExists: true, expectDM: false},
-		"updated event, updates on":  {receiveUpdates: true, priorExists: true, expectDM: true},
+		"updated event, updates off": {receiveUpdates: false, priorExists: true, priorSubject: "Old subject", expectDM: false},
+		"updated event, updates on":  {receiveUpdates: true, priorExists: true, priorSubject: "Old subject", expectDM: true},
 		"new event, updates on":      {receiveUpdates: true, priorExists: false, expectDM: true},
+		// e.g. only the recurrence or description changed: no DM, but the stored copy is refreshed.
+		"unimportant change, updates on": {receiveUpdates: true, priorExists: true, priorSubject: "New subject", expectDM: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -124,10 +128,15 @@ func TestProcessNotificationEventUpdates(t *testing.T) {
 			mockStore.EXPECT().LoadSubscription(subscription.Remote.ID).Return(subscription, nil)
 			mockStore.EXPECT().LoadUser("creator_mm_id").Return(user, nil)
 			mockRemote.EXPECT().MakeUserClient(gomock.Any(), gomock.Any(), "creator_mm_id", gomock.Any(), gomock.Any()).Return(mockClient, nil)
-			mockClient.EXPECT().GetMailboxSettings(subscription.Remote.CreatorID).Return(&remote.MailboxSettings{TimeZone: "UTC"}, nil)
+			if tc.priorExists && !tc.receiveUpdates {
+				// Silent updates don't need formatting settings.
+				mockClient.EXPECT().GetMailboxSettings(gomock.Any()).Times(0)
+			} else {
+				mockClient.EXPECT().GetMailboxSettings(subscription.Remote.CreatorID).Return(&remote.MailboxSettings{TimeZone: "UTC"}, nil)
+			}
 
 			if tc.priorExists {
-				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(&store.Event{Remote: newTimedTestEvent("Old subject")}, nil)
+				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(&store.Event{Remote: newTimedTestEvent(tc.priorSubject)}, nil)
 			} else {
 				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(nil, store.ErrNotFound)
 			}

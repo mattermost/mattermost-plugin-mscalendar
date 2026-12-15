@@ -17,16 +17,22 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-// dividerRegexp matches separator lines such as the long row of underscores
-// Microsoft Teams puts around the meeting join information.
-var dividerRegexp = regexp.MustCompile(`[_\-=*~]{5,}`)
+// dividerRegexp matches a whole word made only of separator characters, such
+// as the long row of underscores Microsoft Teams puts around the meeting join
+// information.
+var dividerRegexp = regexp.MustCompile(`^[_\-=*~]{5,}$`)
 
-var whitespaceRegexp = regexp.MustCompile(`\s+`)
-
-// cleanBodyPreview strips decorative divider lines and collapses whitespace.
+// cleanBodyPreview drops standalone divider words and collapses whitespace.
+// Separator runs inside other text (e.g. an access code "abc-----def") are kept.
 func cleanBodyPreview(text string) string {
-	text = dividerRegexp.ReplaceAllString(text, " ")
-	return strings.TrimSpace(whitespaceRegexp.ReplaceAllString(text, " "))
+	words := strings.Fields(text)
+	kept := words[:0]
+	for _, w := range words {
+		if !dividerRegexp.MatchString(w) {
+			kept = append(kept, w)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 // notificationFallback builds the plain-text summary used for push and

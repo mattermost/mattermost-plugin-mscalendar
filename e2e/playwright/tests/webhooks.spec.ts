@@ -10,6 +10,7 @@ import {ensureConnected} from '../support/ui';
 
 const HOUR_MS = 60 * 60 * 1000;
 const NOTIFICATIONS_SETTING = 'Receive notifications of new events';
+const UPDATES_SETTING = 'Receive Notifications of Event Updates';
 
 async function subscription() {
     return (await fake.subscriptions())[0];
@@ -18,8 +19,18 @@ async function subscription() {
 async function setNotifications(channelsPage: ChannelsPage, value: 'Yes' | 'No') {
     const settings = new BotSettings(channelsPage);
     await settings.open();
+    if (value === 'No') {
+        // The updates setting is only editable while new-event notifications are on.
+        await settings.chooseButton(UPDATES_SETTING, 'No');
+    }
     await settings.chooseButton(NOTIFICATIONS_SETTING, value);
     await openTownSquareChannel(channelsPage);
+}
+
+async function setUpdateNotifications(channelsPage: ChannelsPage, value: 'Yes' | 'No') {
+    const settings = new BotSettings(channelsPage);
+    await settings.open();
+    await settings.chooseButton(UPDATES_SETTING, value);
 }
 
 test.describe('webhook notifications', () => {
@@ -47,9 +58,9 @@ test.describe('webhook notifications', () => {
     });
 
     /**
-     * @objective Verify that the bot sends a direct message for a new invitation and for its update
+     * @objective Verify that the bot sends a direct message for a new invitation, stays quiet about updates by default, and sends one for updates once the user opts in
      */
-    test('sends a DM when an invitation arrives and when it is updated', {tag: ['@mscalendar_plugin', '@mscalendar_webhooks']}, async ({pw}) => {
+    test('sends a DM when an invitation arrives and, once opted in, when it is updated', {tag: ['@mscalendar_plugin', '@mscalendar_webhooks']}, async ({pw}) => {
         const subject = eventSubject('webhook invite');
         const channelsPage = await ensureConnected(pw);
         const start = new Date(Date.now() + (4 * HOUR_MS));
@@ -62,11 +73,16 @@ test.describe('webhook notifications', () => {
         await openBotDirectMessage(channelsPage);
         await expect(botMessage(channelsPage, `(new) ${subject}`)).toBeVisible({timeout: 20_000});
 
-        // # Rename the event
+        // # Rename the event while update notifications are off (the default)
+        await fake.updateEvent(USER1.email, invited.id, {subject: `${subject} renamed quietly`});
+
+        // # Opt in to update notifications, then rename the event again
+        await setUpdateNotifications(channelsPage, 'Yes');
         await fake.updateEvent(USER1.email, invited.id, {subject: `${subject} moved`});
 
-        // * Verify the bot announces the update
+        // * Verify the bot announces only the update made after opting in
         await expect(botMessage(channelsPage, `(updated) ${subject} moved`)).toBeVisible({timeout: 20_000});
+        await expect(channelsPage.centerView.container.getByText(`(updated) ${subject} renamed quietly`)).toHaveCount(0);
     });
 
     /**
