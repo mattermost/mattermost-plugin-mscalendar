@@ -24,5 +24,8 @@ func (c *client) FindMeetingTimes(params *remote.FindMeetingTimesParameters) (*r
 		c.tokenHelpers.DisconnectUserFromStoreIfNecessary(err, c.mattermostUserID)
 		return nil, errors.Wrap(err, "msgraph FindMeetingTimes")
 	}
+	if meetingsOut.EmptySuggestionReason != "" && len(meetingsOut.MeetingTimeSuggestions) == 0 {
+		return nil, errors.Errorf("msgraph FindMeetingTimes returned no suggestions: %s", meetingsOut.EmptySuggestionReason)
+	}
 	return meetingsOut, nil
 }
