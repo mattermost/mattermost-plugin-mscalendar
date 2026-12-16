@@ -5,6 +5,7 @@ package engine
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,17 +17,42 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
+// dividerRegexp matches a whole word made only of separator characters, such
+// as the long row of underscores Microsoft Teams puts around the meeting join
+// information.
+var dividerRegexp = regexp.MustCompile(`^[_\-=*~]{5,}$`)
+
+// cleanBodyPreview drops standalone divider words and collapses whitespace.
+// Separator runs inside other text (e.g. an access code "abc-----def") are kept.
+func cleanBodyPreview(text string) string {
+	words := strings.Fields(text)
+	kept := words[:0]
+	for _, w := range words {
+		if !dividerRegexp.MatchString(w) {
+			kept = append(kept, w)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+// notificationFallback builds the plain-text summary used for push and
+// desktop notifications. It must not contain markdown or HTML entities,
+// since those clients display it verbatim.
+func notificationFallback(prefix string, event *remote.Event, when string) string {
+	fallback := prefix + ": " + views.EnsureSubject(event.Subject)
+	if when != "" {
+		fallback += " · " + when
+	}
+	return fallback
+}
+
 func (processor *notificationProcessor) newSlackAttachment(n *remote.Notification) *model.MessageAttachment {
-	title := views.EnsureSubject(n.Event.Subject)
-	titleLink := n.Event.Weblink
-	text := n.Event.BodyPreview
 	return &model.MessageAttachment{
 		AuthorName: n.Event.Organizer.EmailAddress.Name,
 		AuthorLink: "mailto:" + n.Event.Organizer.EmailAddress.Address,
-		TitleLink:  titleLink,
-		Title:      title,
-		Text:       views.MarkdownToHTMLEntities(text),
-		Fallback:   fmt.Sprintf("[%s](%s): %s", title, titleLink, views.MarkdownToHTMLEntities(text)),
+		TitleLink:  n.Event.Weblink,
+		Title:      views.EnsureSubject(n.Event.Subject),
+		Text:       views.EscapeMarkdown(cleanBodyPreview(n.Event.BodyPreview)),
 	}
 }
 
@@ -35,6 +61,7 @@ func (processor *notificationProcessor) newEventSlackAttachment(n *remote.Notifi
 	sa.Title = "(new) " + sa.Title
 
 	fields := eventToFields(n.Event, timezone, timeFormat...)
+	sa.Fallback = notificationFallback("New event", n.Event, strings.Join(fields[FieldWhen].Strings(), ", "))
 	for _, k := range notificationFieldOrder {
 		v := fields[k]
 
@@ -79,13 +106,15 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 		return false, nil
 	}
 
+	sa.Fallback = notificationFallback("Updated event", n.Event, strings.Join(newFields[FieldWhen].Strings(), ", "))
+
 	for _, k := range added {
 		if !isImportantChange(k) {
 			continue
 		}
 		sa.Fields = append(sa.Fields, &model.MessageAttachmentField{
 			Title: k,
-			Value: views.MarkdownToHTMLEntities(strings.Join(newFields[k].Strings(), ", ")),
+			Value: views.EscapeMarkdown(strings.Join(newFields[k].Strings(), ", ")),
 			Short: true,
 		})
 	}
@@ -95,7 +124,7 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 		}
 		sa.Fields = append(sa.Fields, &model.MessageAttachmentField{
 			Title: k,
-			Value: fmt.Sprintf("~~%s~~ \u2192 %s", views.MarkdownToHTMLEntities(strings.Join(priorFields[k].Strings(), ", ")), views.MarkdownToHTMLEntities(strings.Join(newFields[k].Strings(), ", "))),
+			Value: fmt.Sprintf("~~%s~~ \u2192 %s", views.EscapeMarkdown(strings.Join(priorFields[k].Strings(), ", ")), views.EscapeMarkdown(strings.Join(newFields[k].Strings(), ", "))),
 			Short: true,
 		})
 	}
@@ -105,7 +134,7 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 		}
 		sa.Fields = append(sa.Fields, &model.MessageAttachmentField{
 			Title: k,
-			Value: fmt.Sprintf("~~%s~~", views.MarkdownToHTMLEntities(strings.Join(priorFields[k].Strings(), ", "))),
+			Value: fmt.Sprintf("~~%s~~", views.EscapeMarkdown(strings.Join(priorFields[k].Strings(), ", "))),
 			Short: true,
 		})
 	}
@@ -251,14 +280,14 @@ func eventToFields(e *remote.Event, timezone string, timeFormat ...string) field
 
 	ff := fields.Fields{
 		FieldSubject:     fields.NewStringValue(views.EnsureSubject(e.Subject)),
-		FieldBodyPreview: fields.NewStringValue(views.MarkdownToHTMLEntities(valueOrNotDefined(e.BodyPreview))),
+		FieldBodyPreview: fields.NewStringValue(views.EscapeMarkdown(valueOrNotDefined(e.BodyPreview))),
 		FieldImportance:  fields.NewStringValue(valueOrNotDefined(e.Importance)),
 		FieldWhen:        fields.NewStringValue(valueOrNotDefined(formattedDate)),
 		FieldDuration:    fields.NewStringValue(valueOrNotDefined(dur)),
 		FieldOrganizer: fields.NewStringValue(
 			fmt.Sprintf("[%s](mailto:%s)",
 				e.Organizer.EmailAddress.Name, e.Organizer.EmailAddress.Address)),
-		FieldLocation:       fields.NewStringValue(views.MarkdownToHTMLEntities(valueOrNotDefined(locationName))),
+		FieldLocation:       fields.NewStringValue(views.EscapeMarkdown(valueOrNotDefined(locationName))),
 		FieldResponseStatus: fields.NewStringValue(e.ResponseStatus.Response),
 		FieldAttendees:      fields.NewMultiValue(attendees...),
 	}
