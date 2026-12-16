@@ -74,7 +74,12 @@ test.describe('webhook notifications', () => {
         await expect(botMessage(channelsPage, `(new) ${subject}`)).toBeVisible({timeout: 20_000});
 
         // # Rename the event while update notifications are off (the default)
+        await fake.clearRequests();
         await fake.updateEvent(USER1.email, invited.id, {subject: `${subject} renamed quietly`});
+
+        // # Wait for the plugin to fetch the renamed event, so the quiet update is handled before opting in
+        const eventFetches = async () => (await fake.requests()).filter((request) => request.method === 'GET' && request.path?.toLowerCase().endsWith(`/events/${invited.id.toLowerCase()}`));
+        await expect.poll(async () => (await eventFetches()).length, {timeout: 20_000}).toBeGreaterThan(0);
 
         // # Opt in to update notifications, then rename the event again
         await setUpdateNotifications(channelsPage, 'Yes');

@@ -62,3 +62,27 @@ func TestCalendarViewSubjectsAreReadable(t *testing.T) {
 	require.Contains(t, out, "[Software/Tool Request Weekly Discussion](https://outlook.office.com/event)")
 	require.Contains(t, out, "[[EXTERNAL] Q&A: Roadmap (FY27)](https://outlook.office.com/event)")
 }
+
+// A linked attachment title is rendered as plain text, so it must not be
+// escaped; an unlinked title is rendered as markdown, so it must be.
+func TestEventAttachmentTitleEscaping(t *testing.T) {
+	start := time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)
+	newEvent := func() *remote.Event {
+		return &remote.Event{
+			Subject: "*Urgent* sync",
+			Start:   remote.NewDateTime(start, "UTC"),
+			End:     remote.NewDateTime(start.Add(30*time.Minute), "UTC"),
+		}
+	}
+
+	unlinked, err := RenderEventAsAttachment(newEvent(), "UTC")
+	require.NoError(t, err)
+	require.Equal(t, `\*Urgent\* sync`, unlinked.Title)
+
+	event := newEvent()
+	event.Conference = &remote.Conference{Application: "Teams", URL: "https://teams.example/join"}
+	linked, err := RenderEventAsAttachment(event, "UTC")
+	require.NoError(t, err)
+	require.Equal(t, "https://teams.example/join", linked.TitleLink)
+	require.Equal(t, "*Urgent* sync", linked.Title)
+}

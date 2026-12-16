@@ -364,8 +364,14 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 		})
 	}
 
+	// Mattermost renders a linked title as plain text, where escapes would show.
+	title := EscapeMarkdown(event.Subject)
+	if titleLink != "" {
+		title = event.Subject
+	}
+
 	attachment := &model.MessageAttachment{
-		Title:     EscapeMarkdown(event.Subject),
+		Title:     title,
 		TitleLink: titleLink,
 		Text:      fmt.Sprintf("%s - %s", event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 		Fields:    fields,

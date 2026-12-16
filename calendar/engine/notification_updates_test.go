@@ -44,9 +44,15 @@ func TestCleanBodyPreview(t *testing.T) {
 	}
 }
 
+// testEventStart is in the current year, so formatted dates leave the year out
+// no matter when the tests run.
+func testEventStart() time.Time {
+	return time.Date(time.Now().Year(), 12, 14, 14, 0, 0, 0, time.UTC)
+}
+
 func newTimedTestEvent(subject string) *remote.Event {
 	e := newTestEvent("1", "Room 1", subject)
-	start := time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC)
+	start := testEventStart()
 	e.Start = remote.NewDateTime(start, "UTC")
 	e.End = remote.NewDateTime(start.Add(30*time.Minute), "UTC")
 	e.BodyPreview = teamsBodyPreview
@@ -55,40 +61,54 @@ func newTimedTestEvent(subject string) *remote.Event {
 
 func TestNotificationFallbackIsPlainText(t *testing.T) {
 	processor := &notificationProcessor{Env: Env{Config: &config.Config{}}}
+	expectedWhen := testEventStart().Format("Monday, January 02") + " · 2:00 PM - 2:30 PM"
+
+	// eventToFields adds the year when the event isn't in the current year, so
+	// the expected text is only valid if the year didn't change mid-test.
+	skipIfYearChanged := func(t *testing.T, year int) {
+		if time.Now().Year() != year {
+			t.Skip("the year changed while the test was running")
+		}
+	}
 
 	t.Run("new event", func(t *testing.T) {
+		year := time.Now().Year()
 		n := &remote.Notification{Event: newTimedTestEvent("Federal_Standup (daily)")}
 		sa := processor.newEventSlackAttachment(n, "UTC")
+		skipIfYearChanged(t, year)
 
-		require.Equal(t, "New event: Federal_Standup (daily) · Monday, December 14 · 2:00 PM - 2:30 PM", sa.Fallback)
+		require.Equal(t, "New event: Federal_Standup (daily) · "+expectedWhen, sa.Fallback)
 		require.NotContains(t, sa.Fallback, "&#")
 		require.NotContains(t, sa.Text, "&#95;")
 	})
 
 	t.Run("updated event", func(t *testing.T) {
+		year := time.Now().Year()
 		prior := newTimedTestEvent("Old subject")
 		n := &remote.Notification{Event: newTimedTestEvent("New subject")}
 		changed, sa := processor.updatedEventSlackAttachment(n, prior, "UTC")
+		skipIfYearChanged(t, year)
 
 		require.True(t, changed)
-		require.Equal(t, "Updated event: New subject · Monday, December 14 · 2:00 PM - 2:30 PM", sa.Fallback)
+		require.Equal(t, "Updated event: New subject · "+expectedWhen, sa.Fallback)
 		require.NotContains(t, sa.Fallback, "&#")
 	})
 }
 
 func TestProcessNotificationEventUpdates(t *testing.T) {
 	for name, tc := range map[string]struct {
-		receiveUpdates bool
-		priorExists    bool
-		priorSubject   string
-		expectDM       bool
+		receiveUpdates  bool
+		priorExists     bool
+		priorSubject    string
+		recurrenceEnded string // recurrence end date of the incoming event, if any
+		expectDM        bool
 	}{
 		"new event, updates off":     {receiveUpdates: false, priorExists: false, expectDM: true},
 		"updated event, updates off": {receiveUpdates: false, priorExists: true, priorSubject: "Old subject", expectDM: false},
 		"updated event, updates on":  {receiveUpdates: true, priorExists: true, priorSubject: "Old subject", expectDM: true},
 		"new event, updates on":      {receiveUpdates: true, priorExists: false, expectDM: true},
-		// e.g. only the recurrence or description changed: no DM, but the stored copy is refreshed.
-		"unimportant change, updates on": {receiveUpdates: true, priorExists: true, priorSubject: "New subject", expectDM: false},
+		// Only the recurrence changed: no DM, but the stored copy (and so its expiry) is refreshed.
+		"recurrence-only change, updates on": {receiveUpdates: true, priorExists: true, priorSubject: "New subject", recurrenceEnded: "2099-12-31", expectDM: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -124,6 +144,10 @@ func TestProcessNotificationEventUpdates(t *testing.T) {
 				ClientState:    subscription.Remote.ClientState,
 				Event:          newTimedTestEvent("New subject"),
 			}
+			if tc.recurrenceEnded != "" {
+				n.Event.Type = remote.EventTypeSeriesMaster
+				n.Event.Recurrence = &remote.PatternedRecurrence{Range: &remote.RecurrenceRange{Type: remote.RecurrenceRangeTypeEndDate, EndDate: tc.recurrenceEnded}}
+			}
 
 			mockStore.EXPECT().LoadSubscription(subscription.Remote.ID).Return(subscription, nil)
 			mockStore.EXPECT().LoadUser("creator_mm_id").Return(user, nil)
@@ -136,7 +160,12 @@ func TestProcessNotificationEventUpdates(t *testing.T) {
 			}
 
 			if tc.priorExists {
-				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(&store.Event{Remote: newTimedTestEvent(tc.priorSubject)}, nil)
+				prior := newTimedTestEvent(tc.priorSubject)
+				if tc.recurrenceEnded != "" {
+					prior.Type = remote.EventTypeSeriesMaster
+					prior.Recurrence = &remote.PatternedRecurrence{Range: &remote.RecurrenceRange{Type: remote.RecurrenceRangeTypeEndDate, EndDate: "2027-01-31"}}
+				}
+				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(&store.Event{Remote: prior}, nil)
 			} else {
 				mockStore.EXPECT().LoadUserEvent("creator_mm_id", n.Event.ICalUID).Return(nil, store.ErrNotFound)
 			}
@@ -149,7 +178,7 @@ func TestProcessNotificationEventUpdates(t *testing.T) {
 
 			// The stored copy is always refreshed so later diffs use the latest version.
 			mockStore.EXPECT().StoreUserEvent("creator_mm_id", gomock.Any()).DoAndReturn(func(_ string, e *store.Event) error {
-				require.Equal(t, "New subject", e.Remote.Subject)
+				require.Same(t, n.Event, e.Remote, "the incoming event must be stored")
 				return nil
 			})
 
