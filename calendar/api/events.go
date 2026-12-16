@@ -320,7 +320,7 @@ func (api *api) createEvent(w http.ResponseWriter, r *http.Request) {
 		api.Logger.With(bot.LogContext{"err": err.Error()}).Errorf("createEvent, error rendering event as attachment")
 	}
 
-	sanitizedSubject := views.MarkdownToHTMLEntities(event.Subject)
+	sanitizedSubject := views.EscapeMarkdown(event.Subject)
 
 	// Event linking
 	if payload.ChannelID != "" {

@@ -36,3 +36,29 @@ func TestEventAttachmentFallbackIsPlainText(t *testing.T) {
 		})
 	}
 }
+
+// The daily summary is sent as message text, which push notifications show
+// verbatim, so subjects must stay readable there.
+func TestCalendarViewSubjectsAreReadable(t *testing.T) {
+	start := time.Date(2026, 12, 16, 16, 0, 0, 0, time.UTC)
+	newEvent := func(subject string, offset time.Duration) *remote.Event {
+		return &remote.Event{
+			Subject: subject,
+			Weblink: "https://outlook.office.com/event",
+			Start:   remote.NewDateTime(start.Add(offset), "UTC"),
+			End:     remote.NewDateTime(start.Add(offset+30*time.Minute), "UTC"),
+		}
+	}
+
+	out, err := RenderCalendarView([]*remote.Event{
+		newEvent("Crimson One Pre-Standup", 0),
+		newEvent("Software/Tool Request Weekly Discussion", time.Hour),
+		newEvent("[EXTERNAL] Q&A: Roadmap (FY27)", 2*time.Hour),
+	}, "UTC")
+	require.NoError(t, err)
+
+	require.NotContains(t, out, "&#")
+	require.Contains(t, out, "[Crimson One Pre-Standup](https://outlook.office.com/event)")
+	require.Contains(t, out, "[Software/Tool Request Weekly Discussion](https://outlook.office.com/event)")
+	require.Contains(t, out, "[[EXTERNAL] Q&A: Roadmap (FY27)](https://outlook.office.com/event)")
+}

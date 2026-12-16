@@ -13,66 +13,46 @@ import (
 	"github.com/mattermost/mattermost-plugin-mscalendar/calendar/remote"
 )
 
-func TestMarkdownToHTMLEntities(t *testing.T) {
-	for _, testCase := range []struct {
-		description    string
-		inputstring    string
-		expectedOutput string
+func TestEscapeMarkdown(t *testing.T) {
+	for _, tc := range []struct {
+		description string
+		input       string
+		expected    string
 	}{
-		{
-			description:    "with asterisk",
-			inputstring:    "**bold text**",
-			expectedOutput: "&#42;&#42;bold text&#42;&#42;",
-		},
-		{
-			description:    "normal string",
-			inputstring:    "normal string",
-			expectedOutput: "normal string",
-		},
-		{
-			description:    "with braces",
-			inputstring:    "[square](round)",
-			expectedOutput: "&#91;square&#93;&#40;round&#41;",
-		},
-		{
-			description:    "with underscore",
-			inputstring:    "text_test",
-			expectedOutput: "text&#95;test",
-		},
-		{
-			description:    "withbacktick",
-			inputstring:    "`test`",
-			expectedOutput: "&#96;test&#96;",
-		},
-		{
-			description:    "with greater and less than",
-			inputstring:    "<test>",
-			expectedOutput: "&#60;test&#62;",
-		},
-		{
-			description:    "with backslash",
-			inputstring:    "test \\ text",
-			expectedOutput: "test &#92; text",
-		},
-		{
-			description:    "URL 1",
-			inputstring:    "www.example.com",
-			expectedOutput: "www&#46;example&#46;com",
-		},
-		{
-			description:    "URL 2",
-			inputstring:    "https://example.com",
-			expectedOutput: "https&#58;&#47;&#47;example&#46;com",
-		},
-		{
-			description:    "strike through",
-			inputstring:    "~~strike~~",
-			expectedOutput: "&#126;&#126;strike&#126;&#126;",
-		},
+		// Common punctuation stays readable in push notifications.
+		{"plain", "normal string", "normal string"},
+		{"hyphen and slash", "Crimson One Pre-Standup / Software/Tool Request", "Crimson One Pre-Standup / Software/Tool Request"},
+		{"punctuation", "Q&A: Sync (weekly)! #42 + more, 50% off?", "Q&A: Sync (weekly)! #42 + more, 50% off?"},
+		{"snake case", "Federal_Standup", "Federal_Standup"},
+		{"sentence period", "Done. Next up", "Done. Next up"},
+		{"balanced brackets", "[EXTERNAL] Weekly sync", "[EXTERNAL] Weekly sync"},
+
+		// Markdown syntax is neutralised.
+		{"bold", "**bold text**", `\*\*bold text\*\*`},
+		{"emphasis underscores", "_em_ and __strong__", `\_em\_ and \_\_strong\_\_`},
+		{"link", "[square](round)", `\[square\](round)`},
+		{"image", "![alt](src)", `!\[alt\](src)`},
+		{"reference link", "[a][b]", `\[a\]\[b\]`},
+		{"unbalanced bracket", "a ] b", `a \] b`},
+		{"nested brackets", "[[x]]", `\[\[x\]\]`},
+		{"code", "`test`", "\\`test\\`"},
+		{"angle brackets", "<test>", `\<test\>`},
+		{"backslash", `test \ text`, `test \\ text`},
+		{"strike through and channel link", "~~strike~~ ~town-square", `\~\~strike\~\~ \~town-square`},
+		{"table pipe", "a | b", `a \| b`},
+		{"heading", "# Title", `\# Title`},
+		{"list item", "- item", `\- item`},
+		{"plus list item", "+ item", `\+ item`},
+		{"ordered list", "1. First", `1\. First`},
+		{"ordered list paren", "12) First", `12\) First`},
+		{"not a list", "Version 1.0 and 2) things", `Version 1\.0 and 2) things`},
+
+		// URLs are not autolinked.
+		{"www URL", "www.example.com", `www\.example\.com`},
+		{"scheme URL", "https://example.com", `https\://example\.com`},
 	} {
-		t.Run(testCase.description, func(t *testing.T) {
-			res := MarkdownToHTMLEntities(testCase.inputstring)
-			require.EqualValues(t, testCase.expectedOutput, res)
+		t.Run(tc.description, func(t *testing.T) {
+			require.Equal(t, tc.expected, EscapeMarkdown(tc.input))
 		})
 	}
 }
