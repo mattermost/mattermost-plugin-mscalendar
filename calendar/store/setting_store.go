@@ -14,6 +14,7 @@ const (
 	SetCustomStatusSettingID         = "set_custom_status"
 	ReceiveRemindersSettingID        = "get_reminders"
 	DailySummarySettingID            = "summary_setting"
+	ReceiveEventUpdatesSettingID     = "get_event_updates"
 )
 
 func (s *pluginStore) SetSetting(userID, settingID string, value interface{}) error {
@@ -51,6 +52,12 @@ func (s *pluginStore) SetSetting(userID, settingID string, value interface{}) er
 			return fmt.Errorf("cannot read value %v for setting %s (expecting bool)", value, settingID)
 		}
 		user.Settings.ReceiveReminders = storableValue
+	case ReceiveEventUpdatesSettingID:
+		storableValue, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("cannot read value %v for setting %s (expecting bool)", value, settingID)
+		}
+		user.Settings.ReceiveEventUpdates = storableValue
 	case DailySummarySettingID:
 		s.updateDailySummarySettingForUser(user, value)
 	default:
@@ -80,6 +87,8 @@ func (s *pluginStore) GetSetting(userID, settingID string) (interface{}, error) 
 		return user.Settings.SetCustomStatus, nil
 	case ReceiveRemindersSettingID:
 		return user.Settings.ReceiveReminders, nil
+	case ReceiveEventUpdatesSettingID:
+		return user.Settings.ReceiveEventUpdates, nil
 	case DailySummarySettingID:
 		dsum := user.Settings.DailySummary
 		return dsum, nil

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
@@ -45,7 +46,7 @@ func (tzOpt showTimezoneOption) Apply(event remote.Event, attachment *model.Mess
 	)
 	attachment.Fallback = fmt.Sprintf(
 		"%s\n%s - %s (%s)",
-		attachment.Title,
+		EnsureSubject(event.Subject),
 		event.Start.In(tzOpt.timezone).Time().Format(tf),
 		event.End.In(tzOpt.timezone).Time().Format(tf),
 		tzOpt.timezone,
@@ -86,7 +87,7 @@ func (opt timeFormatOption) Apply(event remote.Event, attachment *model.MessageA
 	}
 
 	attachment.Text = fmt.Sprintf("%s - %s", start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
-	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", attachment.Title, start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
+	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
 }
 
 func TimeFormatOption(timeFormat string, timezone ...string) Option {
@@ -165,7 +166,7 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 		if event.Location != nil && event.Location.DisplayName != "" {
 			fields = append(fields, &model.MessageAttachmentField{
 				Title: "Location",
-				Value: MarkdownToHTMLEntities(event.Location.DisplayName),
+				Value: EscapeMarkdown(event.Location.DisplayName),
 				Short: true,
 			})
 		}
@@ -187,39 +188,118 @@ func renderTableHeader() string {
 | :-- | :-- |`
 }
 
-// MarkdownToHTMLEntities converts reserved Markdown characters to their HTML entity equivalents
-func MarkdownToHTMLEntities(input string) string {
-	replacements := map[rune]string{
-		'!':  "&#33;",  // Exclamation Mark
-		'#':  "&#35;",  // Hash
-		'(':  "&#40;",  // Left Parenthesis
-		')':  "&#41;",  // Right Parenthesis
-		'*':  "&#42;",  // Asterisk
-		'+':  "&#43;",  // Plus Sign
-		'-':  "&#45;",  // Dash
-		'.':  "&#46;",  // Period
-		'/':  "&#47;",  // Forward slash
-		':':  "&#58;",  // Colon
-		'<':  "&#60;",  // Less than
-		'>':  "&#62;",  // Greater Than
-		'[':  "&#91;",  // Left Square Bracket
-		'\\': "&#92;",  // Back slash
-		']':  "&#93;",  // Right Square Bracket
-		'_':  "&#95;",  // Underscore
-		'`':  "&#96;",  // Backtick
-		'|':  "&#124;", // Vertical Bar
-		'~':  "&#126;", // Tilde
-	}
+// EscapeMarkdown escapes untrusted text (such as an event subject) so that it
+// renders literally in Mattermost markdown: no formatting, links, autolinked
+// URLs, mentions of channels, or broken tables.
+//
+// It uses backslash escapes, and only where a character could actually start
+// markdown syntax. Push notifications show the raw message text, so common
+// punctuation such as "-", "/", "(" or ":" is left untouched to keep that text
+// readable. (HTML entities were used before, which showed up as e.g. "&#45;".)
+func EscapeMarkdown(input string) string {
+	runes := []rune(input)
+	escapeBrackets := bracketsNeedEscaping(runes)
 
-	var builder strings.Builder
-	for _, char := range input {
-		if replacement, exists := replacements[char]; exists {
-			builder.WriteString(replacement)
-		} else {
-			builder.WriteRune(char)
+	var b strings.Builder
+	for i, r := range runes {
+		var prev, next rune
+		if i > 0 {
+			prev = runes[i-1]
+		}
+		if i+1 < len(runes) {
+			next = runes[i+1]
+		}
+
+		if needsEscape(runes, i, prev, next, escapeBrackets) {
+			b.WriteRune('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func needsEscape(runes []rune, i int, prev, next rune, escapeBrackets bool) bool {
+	r := runes[i]
+	switch r {
+	case '\\', '`', '*', '~', '<', '>', '|':
+		// Escapes, code, emphasis, strikethrough and ~channel links, autolinks
+		// and blockquotes, and table cell separators.
+		return true
+	case '[', ']':
+		return escapeBrackets
+	case '_':
+		// Intraword underscores (snake_case) never start emphasis.
+		return !(isAlphanumeric(prev) && isAlphanumeric(next))
+	case '.':
+		// Break up domains ("example.com") so they aren't autolinked, and
+		// ordered list markers ("1. ") at the start of a line.
+		return (isAlphanumeric(prev) && isAlphanumeric(next)) || isOrderedListMarker(runes, i)
+	case ')':
+		return isOrderedListMarker(runes, i)
+	case ':':
+		// Break up URL schemes ("https://") so they aren't autolinked.
+		return next == '/'
+	case '#', '-', '+', '=':
+		// Headings, list items and setext underlines only start a line.
+		return isLineStart(runes, i)
+	}
+	return false
+}
+
+// bracketsNeedEscaping reports whether square brackets could form a link or
+// break the link we put the text in. Balanced, non-nested brackets that aren't
+// followed by "(", "[" or ":" stay literal (e.g. "[EXTERNAL] Weekly sync").
+func bracketsNeedEscaping(runes []rune) bool {
+	depth := 0
+	for i, r := range runes {
+		switch r {
+		case '[':
+			depth++
+			if depth > 1 {
+				return true
+			}
+		case ']':
+			depth--
+			if depth < 0 {
+				return true
+			}
+			if i+1 < len(runes) && strings.ContainsRune("([:", runes[i+1]) {
+				return true
+			}
 		}
 	}
-	return builder.String()
+	return depth != 0
+}
+
+func isLineStart(runes []rune, i int) bool {
+	for j := i - 1; j >= 0; j-- {
+		switch runes[j] {
+		case ' ', '\t':
+			continue
+		case '\n':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isOrderedListMarker reports whether runes[i] ends a "<digits>" run that
+// starts a line, followed by whitespace or the end of the text.
+func isOrderedListMarker(runes []rune, i int) bool {
+	if i+1 < len(runes) && runes[i+1] != ' ' && runes[i+1] != '\t' {
+		return false
+	}
+	j := i - 1
+	for j >= 0 && unicode.IsDigit(runes[j]) {
+		j--
+	}
+	return j < i-1 && isLineStart(runes, j+1)
+}
+
+func isAlphanumeric(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ...string) (string, error) {
@@ -241,7 +321,7 @@ func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ..
 			format = "| All day event | [%s](%s) |"
 		}
 
-		return fmt.Sprintf(format, MarkdownToHTMLEntities(subject), link), nil
+		return fmt.Sprintf(format, EscapeMarkdown(subject), link), nil
 	}
 
 	start := event.Start.In(timeZone).Time().Format(tf)
@@ -252,7 +332,7 @@ func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ..
 		format = "| %s - %s | [%s](%s) |"
 	}
 
-	return fmt.Sprintf(format, start, end, MarkdownToHTMLEntities(subject), link), nil
+	return fmt.Sprintf(format, start, end, EscapeMarkdown(subject), link), nil
 }
 
 func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Option) (*model.MessageAttachment, error) {
@@ -263,7 +343,7 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 	if event.Location != nil && event.Location.DisplayName != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Location",
-			Value: MarkdownToHTMLEntities(event.Location.DisplayName),
+			Value: EscapeMarkdown(event.Location.DisplayName),
 			Short: true,
 		})
 	}
@@ -284,13 +364,19 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 		})
 	}
 
+	// Mattermost renders a linked title as plain text, where escapes would show.
+	title := EscapeMarkdown(event.Subject)
+	if titleLink != "" {
+		title = event.Subject
+	}
+
 	attachment := &model.MessageAttachment{
-		Title:     MarkdownToHTMLEntities(event.Subject),
+		Title:     title,
 		TitleLink: titleLink,
 		Text:      fmt.Sprintf("%s - %s", event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 		Fields:    fields,
 		Actions:   actions,
-		Fallback:  fmt.Sprintf("%s\n%s - %s", MarkdownToHTMLEntities(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
+		Fallback:  fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 	}
 
 	for _, opt := range options {
