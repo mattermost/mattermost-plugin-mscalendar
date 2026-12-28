@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strings"
-	"unicode"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
@@ -166,7 +164,7 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 		if event.Location != nil && event.Location.DisplayName != "" {
 			fields = append(fields, &model.MessageAttachmentField{
 				Title: "Location",
-				Value: EscapeMarkdown(event.Location.DisplayName),
+				Value: EscapeMarkdownKeepURLs(event.Location.DisplayName),
 				Short: true,
 			})
 		}
@@ -186,172 +184,6 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 func renderTableHeader() string {
 	return `| Time | Subject |
 | :-- | :-- |`
-}
-
-// EscapeMarkdown escapes untrusted text (such as an event subject) so that it
-// renders literally in Mattermost markdown: no formatting, hidden links,
-// ~channel links, quotes, lists, headings or broken tables.
-//
-// It uses backslash escapes, and only where a character could actually start
-// markdown syntax. Push notifications show the raw message text, so common
-// punctuation such as "-", "/", "(" or ":" is left untouched to keep that text
-// readable. (HTML entities were used before, which showed up as e.g. "&#45;".)
-//
-// Plain URLs are left intact so they stay usable (e.g. a meeting link in the
-// location). Mattermost shows an autolinked URL as itself, so this hides
-// nothing. Escaping inside URLs either breaks the link or, because emoticons
-// are matched before escapes are processed, turns "https\://" into an emoji.
-func EscapeMarkdown(input string) string {
-	runes := []rune(input)
-	escapeBrackets := bracketsNeedEscaping(runes)
-	inURL := urlRunes(runes)
-
-	var b strings.Builder
-	for i, r := range runes {
-		var prev, next rune
-		if i > 0 {
-			prev = runes[i-1]
-		}
-		if i+1 < len(runes) {
-			next = runes[i+1]
-		}
-
-		if needsEscape(runes, i, prev, next, escapeBrackets, inURL[i]) {
-			b.WriteRune('\\')
-		}
-		b.WriteRune(r)
-
-		// Mattermost links "~channel-name" after joining the escaped text back
-		// together, so a backslash alone doesn't stop it. An invisible
-		// zero-width space between the "~" and the name does.
-		if r == '~' && !inURL[i] && isChannelNameRune(next) {
-			b.WriteRune(zeroWidthSpace)
-		}
-	}
-	return b.String()
-}
-
-const zeroWidthSpace = '\u200B'
-
-func isChannelNameRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_'
-}
-
-// needsEscape reports whether runes[i] must be backslash-escaped. Mattermost's
-// markdown only treats a backslash as an escape before ` * { } [ ] ( ) # + - .
-// ! _ > | ~ and another backslash, so other characters must never be escaped:
-// the backslash would show.
-func needsEscape(runes []rune, i int, prev, next rune, escapeBrackets, inURL bool) bool {
-	r := runes[i]
-	switch r {
-	case '|':
-		// Table cell separator, even inside a URL.
-		return true
-	case '[', ']':
-		return escapeBrackets
-	}
-	if inURL {
-		return false
-	}
-
-	switch r {
-	case '`', '*', '~':
-		// Code, emphasis, strikethrough and ~channel links.
-		return true
-	case '\\':
-		// A backslash only acts as an escape before a non-word character.
-		return next != 0 && !isAlphanumeric(next) && next != '_'
-	case '_':
-		// Intraword underscores (snake_case) never start emphasis.
-		return !(isAlphanumeric(prev) && isAlphanumeric(next))
-	case '.', ')':
-		// Ordered list markers ("1. ", "1) ") at the start of a line.
-		return isOrderedListMarker(runes, i)
-	case '#', '-', '+', '>':
-		// Headings, list items and blockquotes only start a line.
-		return isLineStart(runes, i)
-	}
-	return false
-}
-
-// urlRunes marks the runes that belong to a whitespace-delimited word starting
-// with "http://", "https://" or "www.".
-func urlRunes(runes []rune) []bool {
-	marks := make([]bool, len(runes))
-	for i := 0; i < len(runes); {
-		if unicode.IsSpace(runes[i]) {
-			i++
-			continue
-		}
-		j := i
-		for j < len(runes) && !unicode.IsSpace(runes[j]) {
-			j++
-		}
-		word := strings.ToLower(string(runes[i:j]))
-		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") || strings.HasPrefix(word, "www.") {
-			for k := i; k < j; k++ {
-				marks[k] = true
-			}
-		}
-		i = j
-	}
-	return marks
-}
-
-// bracketsNeedEscaping reports whether square brackets could form a link or
-// break the link we put the text in. Balanced, non-nested brackets that aren't
-// followed by "(", "[" or ":" stay literal (e.g. "[EXTERNAL] Weekly sync").
-func bracketsNeedEscaping(runes []rune) bool {
-	depth := 0
-	for i, r := range runes {
-		switch r {
-		case '[':
-			depth++
-			if depth > 1 {
-				return true
-			}
-		case ']':
-			depth--
-			if depth < 0 {
-				return true
-			}
-			if i+1 < len(runes) && strings.ContainsRune("([:", runes[i+1]) {
-				return true
-			}
-		}
-	}
-	return depth != 0
-}
-
-func isLineStart(runes []rune, i int) bool {
-	for j := i - 1; j >= 0; j-- {
-		switch runes[j] {
-		case ' ', '\t':
-			continue
-		case '\n':
-			return true
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// isOrderedListMarker reports whether runes[i] ends a "<digits>" run that
-// starts a line, followed by whitespace or the end of the text.
-func isOrderedListMarker(runes []rune, i int) bool {
-	if i+1 < len(runes) && runes[i+1] != ' ' && runes[i+1] != '\t' {
-		return false
-	}
-	j := i - 1
-	for j >= 0 && unicode.IsDigit(runes[j]) {
-		j--
-	}
-	return j < i-1 && isLineStart(runes, j+1)
-}
-
-func isAlphanumeric(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ...string) (string, error) {
@@ -395,7 +227,7 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 	if event.Location != nil && event.Location.DisplayName != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Location",
-			Value: EscapeMarkdown(event.Location.DisplayName),
+			Value: EscapeMarkdownKeepURLs(event.Location.DisplayName),
 			Short: true,
 		})
 	}
@@ -417,7 +249,7 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 	}
 
 	// Mattermost renders a linked title as plain text, where escapes would show.
-	title := EscapeMarkdown(event.Subject)
+	title := EscapeMarkdownKeepURLs(event.Subject)
 	if titleLink != "" {
 		title = event.Subject
 	}

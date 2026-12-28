@@ -52,7 +52,7 @@ func (processor *notificationProcessor) newSlackAttachment(n *remote.Notificatio
 		AuthorLink: "mailto:" + n.Event.Organizer.EmailAddress.Address,
 		TitleLink:  n.Event.Weblink,
 		Title:      views.EnsureSubject(n.Event.Subject),
-		Text:       views.EscapeMarkdown(cleanBodyPreview(n.Event.BodyPreview)),
+		Text:       views.EscapeMarkdownKeepURLs(cleanBodyPreview(n.Event.BodyPreview)),
 	}
 }
 
@@ -114,7 +114,7 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 		}
 		sa.Fields = append(sa.Fields, &model.MessageAttachmentField{
 			Title: k,
-			Value: views.EscapeMarkdown(strings.Join(newFields[k].Strings(), ", ")),
+			Value: views.EscapeMarkdownKeepURLs(strings.Join(newFields[k].Strings(), ", ")),
 			Short: true,
 		})
 	}
@@ -124,7 +124,7 @@ func (processor *notificationProcessor) updatedEventSlackAttachment(n *remote.No
 		}
 		sa.Fields = append(sa.Fields, &model.MessageAttachmentField{
 			Title: k,
-			Value: fmt.Sprintf("~~%s~~ \u2192 %s", views.EscapeMarkdown(strings.Join(priorFields[k].Strings(), ", ")), views.EscapeMarkdown(strings.Join(newFields[k].Strings(), ", "))),
+			Value: fmt.Sprintf("~~%s~~ \u2192 %s", views.EscapeMarkdown(strings.Join(priorFields[k].Strings(), ", ")), views.EscapeMarkdownKeepURLs(strings.Join(newFields[k].Strings(), ", "))),
 			Short: true,
 		})
 	}
@@ -280,14 +280,14 @@ func eventToFields(e *remote.Event, timezone string, timeFormat ...string) field
 
 	ff := fields.Fields{
 		FieldSubject:     fields.NewStringValue(views.EnsureSubject(e.Subject)),
-		FieldBodyPreview: fields.NewStringValue(views.EscapeMarkdown(valueOrNotDefined(e.BodyPreview))),
+		FieldBodyPreview: fields.NewStringValue(views.EscapeMarkdownKeepURLs(valueOrNotDefined(e.BodyPreview))),
 		FieldImportance:  fields.NewStringValue(valueOrNotDefined(e.Importance)),
 		FieldWhen:        fields.NewStringValue(valueOrNotDefined(formattedDate)),
 		FieldDuration:    fields.NewStringValue(valueOrNotDefined(dur)),
 		FieldOrganizer: fields.NewStringValue(
 			fmt.Sprintf("[%s](mailto:%s)",
 				e.Organizer.EmailAddress.Name, e.Organizer.EmailAddress.Address)),
-		FieldLocation:       fields.NewStringValue(views.EscapeMarkdown(valueOrNotDefined(locationName))),
+		FieldLocation:       fields.NewStringValue(views.EscapeMarkdownKeepURLs(valueOrNotDefined(locationName))),
 		FieldResponseStatus: fields.NewStringValue(e.ResponseStatus.Response),
 		FieldAttendees:      fields.NewMultiValue(attendees...),
 	}

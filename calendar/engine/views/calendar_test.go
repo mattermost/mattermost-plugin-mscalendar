@@ -13,60 +13,6 @@ import (
 	"github.com/mattermost/mattermost-plugin-mscalendar/calendar/remote"
 )
 
-func TestEscapeMarkdown(t *testing.T) {
-	for _, tc := range []struct {
-		description string
-		input       string
-		expected    string
-	}{
-		// Common punctuation stays readable in push notifications.
-		{"plain", "normal string", "normal string"},
-		{"hyphen and slash", "Crimson One Pre-Standup / Software/Tool Request", "Crimson One Pre-Standup / Software/Tool Request"},
-		{"punctuation", "Q&A: Sync (weekly)! #42 + more, 50% off?", "Q&A: Sync (weekly)! #42 + more, 50% off?"},
-		{"snake case", "Federal_Standup", "Federal_Standup"},
-		{"sentence period", "Done. Next up", "Done. Next up"},
-		{"balanced brackets", "[EXTERNAL] Weekly sync", "[EXTERNAL] Weekly sync"},
-
-		// Markdown syntax is neutralised.
-		{"bold", "**bold text**", `\*\*bold text\*\*`},
-		{"emphasis underscores", "_em_ and __strong__", `\_em\_ and \_\_strong\_\_`},
-		{"link", "[square](round)", `\[square\](round)`},
-		{"image", "![alt](src)", `!\[alt\](src)`},
-		{"reference link", "[a][b]", `\[a\]\[b\]`},
-		{"unbalanced bracket", "a ] b", `a \] b`},
-		{"nested brackets", "[[x]]", `\[\[x\]\]`},
-		{"code", "`test`", "\\`test\\`"},
-		{"angle brackets are not escapable", "a <test> b <3", "a <test> b <3"},
-		{"blockquote", "> quoted", `\> quoted`},
-		{"backslash before punctuation", `a\*b and \ c`, `a\\\*b and \\ c`},
-		{"backslash before a letter", `C:\Users\me`, `C:\Users\me`},
-		{"equals is not escapable", "= x", "= x"},
-		{"strike through", "~~strike~~", "\\~\\~\u200Bstrike\\~\\~"},
-		{"channel link", "~town-square sync", "\\~\u200Btown-square sync"},
-		{"table pipe", "a | b", `a \| b`},
-		{"heading", "# Title", `\# Title`},
-		{"list item", "- item", `\- item`},
-		{"plus list item", "+ item", `\+ item`},
-		{"ordered list", "1. First", `1\. First`},
-		{"ordered list paren", "12) First", `12\) First`},
-		{"not a list", "Version 1.0 and 2) things", "Version 1.0 and 2) things"},
-		{"emoticon-like text untouched", "Sync :/ ok", "Sync :/ ok"},
-
-		// URLs are left intact so they stay usable, and never gain an escape
-		// that Mattermost could turn into an emoticon (e.g. "https\://").
-		{"www URL", "www.example.com", "www.example.com"},
-		{"scheme URL", "https://meet.google.com/urj-syrq-ehn", "https://meet.google.com/urj-syrq-ehn"},
-		{"URL with markdown characters", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx"},
-		{"URL in text", "Join *now* at https://zoom.us/j/1?pwd=a_b", `Join \*now\* at https://zoom.us/j/1?pwd=a_b`},
-		{"pipe in URL", "https://x.test/a|b", `https://x.test/a\|b`},
-		{"hidden link still escaped", "[click](https://evil.test)", `\[click\](https://evil.test)`},
-	} {
-		t.Run(tc.description, func(t *testing.T) {
-			require.Equal(t, tc.expected, EscapeMarkdown(tc.input))
-		})
-	}
-}
-
 func TestRenderCalendarView(t *testing.T) {
 	start := time.Date(2026, 10, 11, 14, 30, 0, 0, time.UTC)
 	end := time.Date(2026, 10, 11, 16, 0, 0, 0, time.UTC)

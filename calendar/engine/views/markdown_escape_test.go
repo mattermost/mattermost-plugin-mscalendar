@@ -1,0 +1,104 @@
+// Copyright (c) 2019-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+package views
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// z is the zero-width space used to stop links and ~channel links.
+const z = "\u200B"
+
+// Cases that behave the same whether or not URLs are kept.
+var commonEscapeCases = []struct {
+	description string
+	input       string
+	expected    string
+}{
+	// Common punctuation stays readable in push notifications.
+	{"plain", "normal string", "normal string"},
+	{"hyphen and slash", "Crimson One Pre-Standup / Software/Tool Request", "Crimson One Pre-Standup / Software/Tool Request"},
+	{"punctuation", "Q&A: Sync (weekly)! #42 + more, 50% off?", "Q&A: Sync (weekly)! #42 + more, 50% off?"},
+	{"snake case", "Federal_Standup", "Federal_Standup"},
+	{"sentence period", "Done. Next up", "Done. Next up"},
+	{"balanced brackets", "[EXTERNAL] Weekly sync", "[EXTERNAL] Weekly sync"},
+	{"not a list", "Version 1.0 and 2) things", "Version 1.0 and 2) things"},
+	{"emoticon-like text untouched", "Sync :/ ok", "Sync :/ ok"},
+
+	// Characters Mattermost can't unescape are never escaped.
+	{"angle brackets", "a <test> b <3", "a <test> b <3"},
+	{"equals", "= x", "= x"},
+	{"backslash before a letter", `C:\Users\me`, `C:\Users\me`},
+
+	// Markdown syntax is neutralised.
+	{"bold", "**bold text**", `\*\*bold text\*\*` + z},
+	{"emphasis underscores", "_em_ and __strong__", `\_em\_ and \_\_strong\_\_` + z},
+	{"strike through", "~~strike~~", `\~\~` + z + `strike\~\~` + z},
+	{"channel link", "~town-square sync", `\~` + z + "town-square sync"},
+	{"link", "[square](round)", `\[square\](round)`},
+	{"image", "![alt](src)", `!\[alt\](src)`},
+	{"reference link", "[a][b]", `\[a\]\[b\]`},
+	{"unbalanced bracket", "a ] b", `a \] b`},
+	{"nested brackets", "[[x]]", `\[\[x\]\]`},
+	{"code", "`test`", "\\`test\\`"},
+	{"backslash before punctuation", `a\*b and \ c`, `a\\\*b and \\ c`},
+	{"table pipe", "a | b", `a \| b`},
+	{"heading", "# Title", `\# Title`},
+	{"blockquote", "> quoted", `\> quoted`},
+	{"list item", "- item", `\- item`},
+	{"plus list item", "+ item", `\+ item`},
+	{"ordered list", "1. First", `1\. First`},
+	{"ordered list paren", "12) First", `12\) First`},
+	{"bare domain path", "contoso.com/_x", "contoso.com" + z + `/\_x`},
+}
+
+func TestEscapeMarkdownKeepURLs(t *testing.T) {
+	cases := append(commonEscapeCases[:len(commonEscapeCases):len(commonEscapeCases)], []struct {
+		description string
+		input       string
+		expected    string
+	}{
+		// URLs are left intact so they stay readable and clickable, and never
+		// gain an escape Mattermost could turn into an emoticon ("https\://").
+		{"www URL", "www.example.com", "www.example.com"},
+		{"scheme URL", "https://meet.google.com/urj-syrq-ehn", "https://meet.google.com/urj-syrq-ehn"},
+		{"URL with markdown characters", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx"},
+		{"URL in text", "Join *now* at https://zoom.us/j/1?pwd=a_b", `Join \*now\* at https://zoom.us/j/1?pwd=a_b`},
+		{"URL in parentheses", "(https://x.test/a)*b*", `(https://x.test/a)\*b\*` + z},
+		{"URL followed by punctuation", "see https://x.test/a, ok", "see https://x.test/a, ok"},
+		{"hidden link still escaped", "[click](https://evil.test)", `\[click\](https://evil.test)`},
+
+		// Markdown trimmed off a URL's end can't be escaped, so it's shown as text.
+		{"URL ending in markdown", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
+	}...)
+
+	for _, tc := range cases {
+		t.Run(tc.description, func(t *testing.T) {
+			require.Equal(t, tc.expected, EscapeMarkdownKeepURLs(tc.input))
+		})
+	}
+}
+
+// EscapeMarkdown is used inside markdown the caller builds (link text, bold,
+// strikethrough), where URLs are shown as text.
+func TestEscapeMarkdown(t *testing.T) {
+	cases := append(commonEscapeCases[:len(commonEscapeCases):len(commonEscapeCases)], []struct {
+		description string
+		input       string
+		expected    string
+	}{
+		{"scheme URL", "https://meet.google.com/urj-syrq-ehn", "https:" + z + "//meet.google.com" + z + "/urj-syrq-ehn"},
+		{"www URL", "www.example.com", "www" + z + ".example.com"},
+		{"markdown in a URL", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
+		{"hidden link", "[click](https://evil.test)", `\[click\](https:` + z + "//evil.test)"},
+	}...)
+
+	for _, tc := range cases {
+		t.Run(tc.description, func(t *testing.T) {
+			require.Equal(t, tc.expected, EscapeMarkdown(tc.input))
+		})
+	}
+}

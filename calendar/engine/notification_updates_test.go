@@ -61,21 +61,22 @@ func newTimedTestEvent(subject string) *remote.Event {
 
 func TestNotificationFallbackIsPlainText(t *testing.T) {
 	processor := &notificationProcessor{Env: Env{Config: &config.Config{}}}
-	expectedWhen := testEventStart().Format("Monday, January 02") + " · 2:00 PM - 2:30 PM"
 
 	// eventToFields adds the year when the event isn't in the current year, so
-	// the expected text is only valid if the year didn't change mid-test.
-	skipIfYearChanged := func(t *testing.T, year int) {
+	// the expected text is only valid if the year didn't change mid-test. The
+	// year is read before anything else that depends on it.
+	year := time.Now().Year()
+	expectedWhen := testEventStart().Format("Monday, January 02") + " · 2:00 PM - 2:30 PM"
+	skipIfYearChanged := func(t *testing.T) {
 		if time.Now().Year() != year {
 			t.Skip("the year changed while the test was running")
 		}
 	}
 
 	t.Run("new event", func(t *testing.T) {
-		year := time.Now().Year()
 		n := &remote.Notification{Event: newTimedTestEvent("Federal_Standup (daily)")}
 		sa := processor.newEventSlackAttachment(n, "UTC")
-		skipIfYearChanged(t, year)
+		skipIfYearChanged(t)
 
 		require.Equal(t, "New event: Federal_Standup (daily) · "+expectedWhen, sa.Fallback)
 		require.NotContains(t, sa.Fallback, "&#")
@@ -83,11 +84,10 @@ func TestNotificationFallbackIsPlainText(t *testing.T) {
 	})
 
 	t.Run("updated event", func(t *testing.T) {
-		year := time.Now().Year()
 		prior := newTimedTestEvent("Old subject")
 		n := &remote.Notification{Event: newTimedTestEvent("New subject")}
 		changed, sa := processor.updatedEventSlackAttachment(n, prior, "UTC")
-		skipIfYearChanged(t, year)
+		skipIfYearChanged(t)
 
 		require.True(t, changed)
 		require.Equal(t, "Updated event: New subject · "+expectedWhen, sa.Fallback)
