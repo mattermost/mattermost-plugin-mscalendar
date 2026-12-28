@@ -4,6 +4,7 @@
 package views
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,12 +13,14 @@ import (
 // z is the zero-width space used to stop links and ~channel links.
 const z = "\u200B"
 
-// Cases that behave the same whether or not URLs are kept.
-var commonEscapeCases = []struct {
+type escapeCase struct {
 	description string
 	input       string
 	expected    string
-}{
+}
+
+// Cases that behave the same whether or not URLs are kept.
+var commonEscapeCases = []escapeCase{
 	// Common punctuation stays readable in push notifications.
 	{"plain", "normal string", "normal string"},
 	{"hyphen and slash", "Crimson One Pre-Standup / Software/Tool Request", "Crimson One Pre-Standup / Software/Tool Request"},
@@ -56,11 +59,7 @@ var commonEscapeCases = []struct {
 }
 
 func TestEscapeMarkdownKeepURLs(t *testing.T) {
-	cases := append(commonEscapeCases[:len(commonEscapeCases):len(commonEscapeCases)], []struct {
-		description string
-		input       string
-		expected    string
-	}{
+	cases := slices.Concat(commonEscapeCases, []escapeCase{
 		// URLs are left intact so they stay readable and clickable, and never
 		// gain an escape Mattermost could turn into an emoticon ("https\://").
 		{"www URL", "www.example.com", "www.example.com"},
@@ -73,7 +72,7 @@ func TestEscapeMarkdownKeepURLs(t *testing.T) {
 
 		// Markdown trimmed off a URL's end can't be escaped, so it's shown as text.
 		{"URL ending in markdown", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
-	}...)
+	})
 
 	for _, tc := range cases {
 		t.Run(tc.description, func(t *testing.T) {
@@ -85,16 +84,12 @@ func TestEscapeMarkdownKeepURLs(t *testing.T) {
 // EscapeMarkdown is used inside markdown the caller builds (link text, bold,
 // strikethrough), where URLs are shown as text.
 func TestEscapeMarkdown(t *testing.T) {
-	cases := append(commonEscapeCases[:len(commonEscapeCases):len(commonEscapeCases)], []struct {
-		description string
-		input       string
-		expected    string
-	}{
+	cases := slices.Concat(commonEscapeCases, []escapeCase{
 		{"scheme URL", "https://meet.google.com/urj-syrq-ehn", "https:" + z + "//meet.google.com" + z + "/urj-syrq-ehn"},
 		{"www URL", "www.example.com", "www" + z + ".example.com"},
 		{"markdown in a URL", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
 		{"hidden link", "[click](https://evil.test)", `\[click\](https:` + z + "//evil.test)"},
-	}...)
+	})
 
 	for _, tc := range cases {
 		t.Run(tc.description, func(t *testing.T) {
