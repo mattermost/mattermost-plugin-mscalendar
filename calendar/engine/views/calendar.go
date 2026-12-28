@@ -189,16 +189,22 @@ func renderTableHeader() string {
 }
 
 // EscapeMarkdown escapes untrusted text (such as an event subject) so that it
-// renders literally in Mattermost markdown: no formatting, links, autolinked
-// URLs, mentions of channels, or broken tables.
+// renders literally in Mattermost markdown: no formatting, hidden links,
+// ~channel links, quotes, lists, headings or broken tables.
 //
 // It uses backslash escapes, and only where a character could actually start
 // markdown syntax. Push notifications show the raw message text, so common
 // punctuation such as "-", "/", "(" or ":" is left untouched to keep that text
 // readable. (HTML entities were used before, which showed up as e.g. "&#45;".)
+//
+// Plain URLs are left intact so they stay usable (e.g. a meeting link in the
+// location). Mattermost shows an autolinked URL as itself, so this hides
+// nothing. Escaping inside URLs either breaks the link or, because emoticons
+// are matched before escapes are processed, turns "https\://" into an emoji.
 func EscapeMarkdown(input string) string {
 	runes := []rune(input)
 	escapeBrackets := bracketsNeedEscaping(runes)
+	inURL := urlRunes(runes)
 
 	var b strings.Builder
 	for i, r := range runes {
@@ -210,40 +216,86 @@ func EscapeMarkdown(input string) string {
 			next = runes[i+1]
 		}
 
-		if needsEscape(runes, i, prev, next, escapeBrackets) {
+		if needsEscape(runes, i, prev, next, escapeBrackets, inURL[i]) {
 			b.WriteRune('\\')
 		}
 		b.WriteRune(r)
+
+		// Mattermost links "~channel-name" after joining the escaped text back
+		// together, so a backslash alone doesn't stop it. An invisible
+		// zero-width space between the "~" and the name does.
+		if r == '~' && !inURL[i] && isChannelNameRune(next) {
+			b.WriteRune(zeroWidthSpace)
+		}
 	}
 	return b.String()
 }
 
-func needsEscape(runes []rune, i int, prev, next rune, escapeBrackets bool) bool {
+const zeroWidthSpace = '\u200B'
+
+func isChannelNameRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_'
+}
+
+// needsEscape reports whether runes[i] must be backslash-escaped. Mattermost's
+// markdown only treats a backslash as an escape before ` * { } [ ] ( ) # + - .
+// ! _ > | ~ and another backslash, so other characters must never be escaped:
+// the backslash would show.
+func needsEscape(runes []rune, i int, prev, next rune, escapeBrackets, inURL bool) bool {
 	r := runes[i]
 	switch r {
-	case '\\', '`', '*', '~', '<', '>', '|':
-		// Escapes, code, emphasis, strikethrough and ~channel links, autolinks
-		// and blockquotes, and table cell separators.
+	case '|':
+		// Table cell separator, even inside a URL.
 		return true
 	case '[', ']':
 		return escapeBrackets
+	}
+	if inURL {
+		return false
+	}
+
+	switch r {
+	case '`', '*', '~':
+		// Code, emphasis, strikethrough and ~channel links.
+		return true
+	case '\\':
+		// A backslash only acts as an escape before a non-word character.
+		return next != 0 && !isAlphanumeric(next) && next != '_'
 	case '_':
 		// Intraword underscores (snake_case) never start emphasis.
 		return !(isAlphanumeric(prev) && isAlphanumeric(next))
-	case '.':
-		// Break up domains ("example.com") so they aren't autolinked, and
-		// ordered list markers ("1. ") at the start of a line.
-		return (isAlphanumeric(prev) && isAlphanumeric(next)) || isOrderedListMarker(runes, i)
-	case ')':
+	case '.', ')':
+		// Ordered list markers ("1. ", "1) ") at the start of a line.
 		return isOrderedListMarker(runes, i)
-	case ':':
-		// Break up URL schemes ("https://") so they aren't autolinked.
-		return next == '/'
-	case '#', '-', '+', '=':
-		// Headings, list items and setext underlines only start a line.
+	case '#', '-', '+', '>':
+		// Headings, list items and blockquotes only start a line.
 		return isLineStart(runes, i)
 	}
 	return false
+}
+
+// urlRunes marks the runes that belong to a whitespace-delimited word starting
+// with "http://", "https://" or "www.".
+func urlRunes(runes []rune) []bool {
+	marks := make([]bool, len(runes))
+	for i := 0; i < len(runes); {
+		if unicode.IsSpace(runes[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(runes) && !unicode.IsSpace(runes[j]) {
+			j++
+		}
+		word := strings.ToLower(string(runes[i:j]))
+		if strings.HasPrefix(word, "http://") || strings.HasPrefix(word, "https://") || strings.HasPrefix(word, "www.") {
+			for k := i; k < j; k++ {
+				marks[k] = true
+			}
+		}
+		i = j
+	}
+	return marks
 }
 
 // bracketsNeedEscaping reports whether square brackets could form a link or

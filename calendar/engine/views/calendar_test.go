@@ -36,20 +36,30 @@ func TestEscapeMarkdown(t *testing.T) {
 		{"unbalanced bracket", "a ] b", `a \] b`},
 		{"nested brackets", "[[x]]", `\[\[x\]\]`},
 		{"code", "`test`", "\\`test\\`"},
-		{"angle brackets", "<test>", `\<test\>`},
-		{"backslash", `test \ text`, `test \\ text`},
-		{"strike through and channel link", "~~strike~~ ~town-square", `\~\~strike\~\~ \~town-square`},
+		{"angle brackets are not escapable", "a <test> b <3", "a <test> b <3"},
+		{"blockquote", "> quoted", `\> quoted`},
+		{"backslash before punctuation", `a\*b and \ c`, `a\\\*b and \\ c`},
+		{"backslash before a letter", `C:\Users\me`, `C:\Users\me`},
+		{"equals is not escapable", "= x", "= x"},
+		{"strike through", "~~strike~~", "\\~\\~\u200Bstrike\\~\\~"},
+		{"channel link", "~town-square sync", "\\~\u200Btown-square sync"},
 		{"table pipe", "a | b", `a \| b`},
 		{"heading", "# Title", `\# Title`},
 		{"list item", "- item", `\- item`},
 		{"plus list item", "+ item", `\+ item`},
 		{"ordered list", "1. First", `1\. First`},
 		{"ordered list paren", "12) First", `12\) First`},
-		{"not a list", "Version 1.0 and 2) things", `Version 1\.0 and 2) things`},
+		{"not a list", "Version 1.0 and 2) things", "Version 1.0 and 2) things"},
+		{"emoticon-like text untouched", "Sync :/ ok", "Sync :/ ok"},
 
-		// URLs are not autolinked.
-		{"www URL", "www.example.com", `www\.example\.com`},
-		{"scheme URL", "https://example.com", `https\://example\.com`},
+		// URLs are left intact so they stay usable, and never gain an escape
+		// that Mattermost could turn into an emoticon (e.g. "https\://").
+		{"www URL", "www.example.com", "www.example.com"},
+		{"scheme URL", "https://meet.google.com/urj-syrq-ehn", "https://meet.google.com/urj-syrq-ehn"},
+		{"URL with markdown characters", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx", "https://contoso.sharepoint.com/_layouts/15/x~y*z.aspx"},
+		{"URL in text", "Join *now* at https://zoom.us/j/1?pwd=a_b", `Join \*now\* at https://zoom.us/j/1?pwd=a_b`},
+		{"pipe in URL", "https://x.test/a|b", `https://x.test/a\|b`},
+		{"hidden link still escaped", "[click](https://evil.test)", `\[click\](https://evil.test)`},
 	} {
 		t.Run(tc.description, func(t *testing.T) {
 			require.Equal(t, tc.expected, EscapeMarkdown(tc.input))
