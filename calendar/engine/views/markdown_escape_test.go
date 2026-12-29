@@ -57,6 +57,10 @@ var commonEscapeCases = []escapeCase{
 	{"plus list item", "+ item", `\+ item`},
 	{"ordered list", "1. First", `1\. First`},
 	{"ordered list paren", "12) First", `12\) First`},
+	// Mattermost turns a lone "\r" into a line break.
+	{"blockquote after carriage return", "a\r> quote", "a\r\\> quote"},
+	{"heading after carriage return", "a\r# head", "a\r\\# head"},
+	{"list item after carriage return", "a\r- item", "a\r\\- item"},
 	{"bare domain path", "contoso.com/_x", "contoso.com" + z + `/\_x`},
 }
 
@@ -76,6 +80,15 @@ func TestEscapeMarkdownKeepURLs(t *testing.T) {
 		// follows it is escaped.
 		{"image after angle-bracket URL", "<https://e.test>![a](https://evil.test/p.png)", `<https://e.test>!\[a\](https://evil.test/p.png)`},
 		{"hidden link after angle-bracket URL", "<https://e.test>[cafe](https://evil.test)", `<https://e.test>\[cafe\](https://evil.test)`},
+		{"image after URL in angle brackets", "<-https://e.test>![a](https://evil.test/p.png)", `<-https://e.test>!\[a\](https://evil.test/p.png)`},
+		{"hidden link after empty angle-bracket URL", "<https://>[cafe](https://evil.test)", "<https:" + z + `//>\[cafe\](https://evil.test)`},
+		{"image after line breaks in angle-bracket URL", "<https://e.test/a\n\n![logo](https://evil.test/p.png)>", "<https://e.test/a\n\n!\\[logo\\](https://evil.test/p.png)>"},
+
+		// Other prefixes Mattermost always links.
+		{"numbered www URL", "www1.example.com/a_b_c", "www1.example.com/a_b_c"},
+		{"mailto URL", "mailto:a_b_@x.test", "mailto:a_b_@x.test"},
+		// Mattermost may not link an uppercase scheme, so it's shown as text.
+		{"uppercase scheme", "x HTTPS://e.test/[a](https://evil.test)", "x HTTPS:" + z + "//e.test" + z + `/\[a\](https://evil.test)`},
 
 		// Markdown trimmed off a URL's end can't be escaped, so it's shown as text.
 		{"URL ending in markdown", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
@@ -98,6 +111,10 @@ func TestEscapeMarkdown(t *testing.T) {
 		{"hidden link", "[click](https://evil.test)", `\[click\](https:` + z + "//evil.test)"},
 		{"image after angle-bracket URL", "<https://e.test>![a](https://evil.test/p.png)", "<https:" + z + `//e.test>!\[a\](https:` + z + "//evil.test" + z + "/p.png)"},
 		{"hidden link after angle-bracket URL", "<https://e.test>[cafe](https://evil.test)", "<https:" + z + `//e.test>\[cafe\](https:` + z + "//evil.test)"},
+		{"numbered www URL", "www1.example.com/**bold**", "www1" + z + ".example.com" + z + `/\*\*bold\*\*` + z},
+		{"other scheme", "tel:+1-555*", "tel:" + z + `+1-555\*` + z},
+		{"custom scheme", "zoommtg://x.test/a*b*", "zoommtg:" + z + "//x.test" + z + `/a\*b\*` + z},
+		{"word and colon", "Re:Sync *now*", `Re:Sync \*now\*` + z},
 		// Once a URL is broken, Mattermost looks for links again inside it.
 		{"URL inside a URL", "https://e.test![a](https://evil.test/p.png)", "https:" + z + `//e.test!\[a\](https:` + z + "//evil.test" + z + "/p.png)"},
 	})

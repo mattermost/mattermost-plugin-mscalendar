@@ -170,7 +170,7 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 		}
 
 		attachments = append(attachments, &model.MessageAttachment{
-			Title: event.Subject,
+			Title: EscapeMarkdownKeepURLs(EnsureSubject(event.Subject)),
 			// Text:    event.BodyPreview,
 			Text:    fmt.Sprintf("(%s - %s)", event.Start.In(timezone).Time().Format(tf), event.End.In(timezone).Time().Format(tf)),
 			Fields:  fields,

@@ -4,6 +4,7 @@
 package views
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -15,8 +16,9 @@ import (
 //     or another backslash. Before anything else it is shown.
 //   - Emoticons (":/", ":)", ...) and ~channel links are matched on text after
 //     escaped characters are joined back together, so escapes can't stop them.
-//   - URLs starting "http://", "https://", "ftp://" or "www." are autolinked
-//     (except inside link text), and markdown inside them is not processed.
+//   - URLs starting with a scheme ("https://", "mailto:") or "www." are
+//     autolinked (except inside link text), and markdown inside them is not
+//     processed.
 //
 // Push notifications show message text verbatim, so escapes are only added
 // where needed, to keep that text readable.
@@ -65,13 +67,19 @@ func escapeMarkdown(input string, keepURLs bool) string {
 		}
 	}
 	// Break every other link, including one inside a URL that is broken:
-	// Mattermost looks for links again in the text that is left.
+	// Mattermost looks for links again in the text that is left. Inside
+	// markup the caller builds, also break any "scheme:/", as admins can make
+	// custom schemes link too. Text like "Re:Sync" is left alone.
 	for i := range runes {
 		if inURL[i] {
 			continue
 		}
-		if _, breakAt := autolinkPrefix(runes, i); breakAt >= 0 && !inURL[breakAt] {
-			breakLinkAt[breakAt] = true
+		p := linkPrefixAt(runes, i)
+		if p.bodyStart < 0 || inURL[p.breakAt] {
+			continue
+		}
+		if p.alwaysLinked() || (!keepURLs && runes[p.breakAt] == '/') {
+			breakLinkAt[p.breakAt] = true
 		}
 	}
 	// A bare domain with a path ("example.com/x") is also autolinked where a
@@ -158,29 +166,23 @@ type autolink struct {
 	trimmedMarkdown bool // "*", "_" or "~" was trimmed off the end
 }
 
-// autolinks finds the URLs Mattermost would autolink, using the same rules as
-// its markdown renderer: a "http://", "https://", "ftp://" or "www." prefix at
-// a word boundary, followed by URL characters, minus trailing punctuation. A
-// URL written as "<https://...>" ends at the ">".
+// autolinks finds the URLs Mattermost always autolinks, using the same rules
+// as its markdown renderer: a lowercase scheme it always links, or "www.", at a
+// word boundary, followed by URL characters, minus trailing punctuation.
 func autolinks(runes []rune) []autolink {
 	var links []autolink
 	for i := 0; i < len(runes); i++ {
 		if i > 0 && isWordRune(runes[i-1]) {
 			continue
 		}
-		prefixEnd, breakAt := autolinkPrefix(runes, i)
-		if prefixEnd < 0 {
+		p := linkPrefixAt(runes, i)
+		// Mattermost only looks for an uppercase scheme where a new run of
+		// text starts, so it may not link one. Show those as text.
+		if p.bodyStart < 0 || !p.alwaysLinked() || p.scheme != strings.ToLower(p.scheme) {
 			continue
 		}
-		if i > 0 && runes[i-1] == '<' {
-			if end := angleURLEnd(runes, prefixEnd); end > 0 {
-				links = append(links, autolink{start: i, end: end, breakAt: breakAt})
-				i = end - 1
-				continue
-			}
-		}
-		end := urlBodyEnd(runes, prefixEnd)
-		if end == prefixEnd {
+		end := urlBodyEnd(runes, p.bodyStart)
+		if end == p.bodyStart {
 			continue
 		}
 		trimmedMarkdown := false
@@ -188,31 +190,66 @@ func autolinks(runes []rune) []autolink {
 			trimmedMarkdown = trimmedMarkdown || strings.ContainsRune("*_~", runes[end-1])
 			end--
 		}
-		links = append(links, autolink{start: i, end: end, breakAt: breakAt, trimmedMarkdown: trimmedMarkdown})
+		links = append(links, autolink{start: i, end: end, breakAt: p.breakAt, trimmedMarkdown: trimmedMarkdown})
 		i = end - 1
 	}
 	return links
 }
 
-// autolinkPrefix returns where the URL body starts if runes[i:] starts with
-// "http://", "https://", "ftp://" (up to three slashes) or "www.", and where a
-// zero-width space breaks the prefix. It returns -1 otherwise.
-func autolinkPrefix(runes []rune, i int) (int, int) {
-	rest := strings.ToLower(string(runes[i:min(len(runes), i+8)]))
-	for _, scheme := range []string{"https:", "http:", "ftp:"} {
-		if strings.HasPrefix(rest, scheme+"/") {
-			j := i + len(scheme)
-			breakAt := j // between ":" and "/"
-			for k := 0; k < 3 && j < len(runes) && runes[j] == '/'; k++ {
-				j++
+// alwaysLinkedSchemes are the URL schemes Mattermost autolinks on every
+// server. Admins can add more.
+var alwaysLinkedSchemes = []string{"http", "https", "ftp", "mailto", "tel", "mattermost"}
+
+type linkPrefix struct {
+	bodyStart int    // where the URL body starts, or -1 if there is no prefix
+	breakAt   int    // a zero-width space here stops the link from forming
+	scheme    string // the scheme as written, or "" for "www."
+}
+
+// alwaysLinked reports whether Mattermost links this prefix on every server.
+func (p linkPrefix) alwaysLinked() bool {
+	return p.scheme == "" || slices.Contains(alwaysLinkedSchemes, strings.ToLower(p.scheme))
+}
+
+// linkPrefixAt matches the URL prefixes of Mattermost's markdown renderer at
+// runes[i]: a scheme followed by ":" and then up to three slashes or a letter,
+// digit, "%" or "+" ("https://", "mailto:x"), or "www" with up to three digits
+// and a ".".
+func linkPrefixAt(runes []rune, i int) linkPrefix {
+	none := linkPrefix{bodyStart: -1, breakAt: -1}
+	if i >= len(runes) || !isASCIILetter(runes[i]) {
+		return none
+	}
+
+	j := i + 1
+	for j < len(runes) && (isASCIILetter(runes[j]) || (runes[j] >= '0' && runes[j] <= '9') || strings.ContainsRune(".+-", runes[j])) {
+		j++
+	}
+	if j+1 < len(runes) && runes[j] == ':' {
+		next := runes[j+1]
+		if next == '/' || unicode.IsLetter(next) || unicode.IsDigit(next) || next == '%' || next == '+' {
+			body := j + 1
+			for k := 0; k < 3 && body < len(runes) && runes[body] == '/'; k++ {
+				body++
 			}
-			return j, breakAt
+			return linkPrefix{bodyStart: body, breakAt: j + 1, scheme: string(runes[i:j])}
 		}
 	}
-	if strings.HasPrefix(rest, "www.") {
-		return i + 4, i + 3 // between "www" and "."
+
+	if strings.HasPrefix(string(runes[i:min(len(runes), i+3)]), "www") {
+		k := i + 3
+		for k < len(runes) && k < i+6 && runes[k] >= '0' && runes[k] <= '9' {
+			k++
+		}
+		if k < len(runes) && runes[k] == '.' {
+			return linkPrefix{bodyStart: k + 1, breakAt: k}
+		}
 	}
-	return -1, -1
+	return none
+}
+
+func isASCIILetter(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // urlBodyEnd returns the end of the URL body starting at runes[i], following
@@ -233,7 +270,12 @@ func urlBodyEnd(runes []rune, i int) int {
 				continue
 			}
 			fallthrough
-		case strings.ContainsRune("`!]{;:'\",<>?«»“”‘’", r):
+		case r == '<' || r == '>':
+			// Mattermost ends a URL written as "<https://...>" at the ">" (or at
+			// a space). End every URL at "<" or ">", so the text after it is
+			// always escaped. A URL with a raw "<" or ">" may show an escape.
+			return i
+		case strings.ContainsRune("`!]{;:'\",?«»“”‘’", r):
 			// Allowed only when followed by a character that can continue the URL.
 			if i+1 >= len(runes) || unicode.IsSpace(runes[i+1]) || strings.ContainsRune("()<>", runes[i+1]) {
 				return i
@@ -246,22 +288,6 @@ func urlBodyEnd(runes []rune, i int) int {
 		}
 	}
 	return i
-}
-
-// angleURLEnd returns where the body of a URL written as "<https://...>" ends:
-// at the ">", which must come before any space. It returns -1 if there is none.
-// Mattermost links these before its other URL rules, so the URL can't run on
-// past the ">" (e.g. into "![a](https://...)" right after it).
-func angleURLEnd(runes []rune, i int) int {
-	for j := i; j < len(runes) && runes[j] != ' '; j++ {
-		if runes[j] == '>' {
-			if j == i {
-				return -1
-			}
-			return j
-		}
-	}
-	return -1
 }
 
 // balancedParensEnd matches "(" followed by non-space, non-paren characters or
@@ -364,7 +390,8 @@ func isLineStart(runes []rune, i int) bool {
 		switch runes[j] {
 		case ' ', '\t':
 			continue
-		case '\n':
+		case '\n', '\r':
+			// Mattermost treats a lone "\r" as a line break too.
 			return true
 		default:
 			return false

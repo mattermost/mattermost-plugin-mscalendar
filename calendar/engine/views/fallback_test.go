@@ -86,3 +86,15 @@ func TestEventAttachmentTitleEscaping(t *testing.T) {
 	require.Equal(t, "https://teams.example/join", linked.TitleLink)
 	require.Equal(t, "*Urgent* sync", linked.Title)
 }
+
+func TestDaySummaryTitleEscaping(t *testing.T) {
+	start := time.Date(2026, 12, 15, 15, 0, 0, 0, time.UTC)
+	_, attachments, err := RenderDaySummary([]*remote.Event{{
+		Subject: "[x](https://evil.test) *Design*",
+		Start:   remote.NewDateTime(start, "UTC"),
+		End:     remote.NewDateTime(start.Add(30*time.Minute), "UTC"),
+	}}, "UTC")
+	require.NoError(t, err)
+	require.Len(t, attachments, 1)
+	require.Equal(t, `\[x\](https://evil.test) \*Design\*`+"\u200B", attachments[0].Title)
+}
