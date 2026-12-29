@@ -48,6 +48,8 @@ var commonEscapeCases = []escapeCase{
 	{"nested brackets", "[[x]]", `\[\[x\]\]`},
 	{"code", "`test`", "\\`test\\`"},
 	{"backslash before punctuation", `a\*b and \ c`, `a\\\*b and \\ c`},
+	// A trailing backslash would escape the "]" of the link the text is put in.
+	{"trailing backslash", `Sync \`, `Sync \\`},
 	{"table pipe", "a | b", `a \| b`},
 	{"heading", "# Title", `\# Title`},
 	{"blockquote", "> quoted", `\> quoted`},
@@ -70,6 +72,11 @@ func TestEscapeMarkdownKeepURLs(t *testing.T) {
 		{"URL followed by punctuation", "see https://x.test/a, ok", "see https://x.test/a, ok"},
 		{"hidden link still escaped", "[click](https://evil.test)", `\[click\](https://evil.test)`},
 
+		// Mattermost ends a URL written as "<https://...>" at the ">", so what
+		// follows it is escaped.
+		{"image after angle-bracket URL", "<https://e.test>![a](https://evil.test/p.png)", `<https://e.test>!\[a\](https://evil.test/p.png)`},
+		{"hidden link after angle-bracket URL", "<https://e.test>[cafe](https://evil.test)", `<https://e.test>\[cafe\](https://evil.test)`},
+
 		// Markdown trimmed off a URL's end can't be escaped, so it's shown as text.
 		{"URL ending in markdown", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
 	})
@@ -89,6 +96,10 @@ func TestEscapeMarkdown(t *testing.T) {
 		{"www URL", "www.example.com", "www" + z + ".example.com"},
 		{"markdown in a URL", "https://x.test/**bold**", "https:" + z + "//x.test" + z + `/\*\*bold\*\*` + z},
 		{"hidden link", "[click](https://evil.test)", `\[click\](https:` + z + "//evil.test)"},
+		{"image after angle-bracket URL", "<https://e.test>![a](https://evil.test/p.png)", "<https:" + z + `//e.test>!\[a\](https:` + z + "//evil.test" + z + "/p.png)"},
+		{"hidden link after angle-bracket URL", "<https://e.test>[cafe](https://evil.test)", "<https:" + z + `//e.test>\[cafe\](https:` + z + "//evil.test)"},
+		// Once a URL is broken, Mattermost looks for links again inside it.
+		{"URL inside a URL", "https://e.test![a](https://evil.test/p.png)", "https:" + z + `//e.test!\[a\](https:` + z + "//evil.test" + z + "/p.png)"},
 	})
 
 	for _, tc := range cases {

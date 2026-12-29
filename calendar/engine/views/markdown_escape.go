@@ -53,15 +53,25 @@ func escapeMarkdown(input string, keepURLs bool) string {
 	// breakLinkAt marks where a zero-width space stops a link from forming.
 	inURL := make([]bool, len(runes))
 	breakLinkAt := make([]bool, len(runes)+1)
-	for _, u := range autolinks(runes) {
-		// Markdown characters trimmed off the end of a URL can't be escaped:
-		// the backslash would become part of the URL. Show those URLs as text.
-		if keepURLs && !u.trimmedMarkdown {
-			for k := u.start; k < u.end; k++ {
-				inURL[k] = true
+	if keepURLs {
+		for _, u := range autolinks(runes) {
+			// Markdown characters trimmed off the end of a URL can't be escaped:
+			// the backslash would become part of the URL. Show those URLs as text.
+			if !u.trimmedMarkdown {
+				for k := u.start; k < u.end; k++ {
+					inURL[k] = true
+				}
 			}
-		} else {
-			breakLinkAt[u.breakAt] = true
+		}
+	}
+	// Break every other link, including one inside a URL that is broken:
+	// Mattermost looks for links again in the text that is left.
+	for i := range runes {
+		if inURL[i] {
+			continue
+		}
+		if _, breakAt := autolinkPrefix(runes, i); breakAt >= 0 && !inURL[breakAt] {
+			breakLinkAt[breakAt] = true
 		}
 	}
 	// A bare domain with a path ("example.com/x") is also autolinked where a
@@ -126,8 +136,9 @@ func needsEscape(runes []rune, i int, prev, next rune, escapeBrackets, inURL boo
 		// Code, emphasis, strikethrough and ~channel links.
 		return true
 	case '\\':
-		// A backslash only acts as an escape before a non-word character.
-		return next != 0 && !isWordRune(next)
+		// A backslash only acts as an escape before a non-word character. At the
+		// end it would escape what the caller adds next, e.g. the "]" of a link.
+		return next == 0 || !isWordRune(next)
 	case '_':
 		// Intraword underscores (snake_case) never start emphasis.
 		return !(isAlphanumeric(prev) && isAlphanumeric(next))
@@ -149,7 +160,8 @@ type autolink struct {
 
 // autolinks finds the URLs Mattermost would autolink, using the same rules as
 // its markdown renderer: a "http://", "https://", "ftp://" or "www." prefix at
-// a word boundary, followed by URL characters, minus trailing punctuation.
+// a word boundary, followed by URL characters, minus trailing punctuation. A
+// URL written as "<https://...>" ends at the ">".
 func autolinks(runes []rune) []autolink {
 	var links []autolink
 	for i := 0; i < len(runes); i++ {
@@ -159,6 +171,13 @@ func autolinks(runes []rune) []autolink {
 		prefixEnd, breakAt := autolinkPrefix(runes, i)
 		if prefixEnd < 0 {
 			continue
+		}
+		if i > 0 && runes[i-1] == '<' {
+			if end := angleURLEnd(runes, prefixEnd); end > 0 {
+				links = append(links, autolink{start: i, end: end, breakAt: breakAt})
+				i = end - 1
+				continue
+			}
 		}
 		end := urlBodyEnd(runes, prefixEnd)
 		if end == prefixEnd {
@@ -227,6 +246,22 @@ func urlBodyEnd(runes []rune, i int) int {
 		}
 	}
 	return i
+}
+
+// angleURLEnd returns where the body of a URL written as "<https://...>" ends:
+// at the ">", which must come before any space. It returns -1 if there is none.
+// Mattermost links these before its other URL rules, so the URL can't run on
+// past the ">" (e.g. into "![a](https://...)" right after it).
+func angleURLEnd(runes []rune, i int) int {
+	for j := i; j < len(runes) && runes[j] != ' '; j++ {
+		if runes[j] == '>' {
+			if j == i {
+				return -1
+			}
+			return j
+		}
+	}
+	return -1
 }
 
 // balancedParensEnd matches "(" followed by non-space, non-paren characters or
