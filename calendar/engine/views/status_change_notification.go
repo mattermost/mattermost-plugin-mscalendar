@@ -38,6 +38,7 @@ func RenderStatusChangeNotificationView(events []*remote.Event, status, url stri
 
 func RenderEventWillStartLine(subject, weblink string, startTime time.Time) string {
 	link, _ := url.QueryUnescape(weblink)
+	subject = EscapeMarkdown(subject)
 	eventString := fmt.Sprintf("Your event [%s](%s) will start soon.", subject, link)
 	if subject == "" {
 		eventString = fmt.Sprintf("[An event with no subject](%s) will start soon.", link)

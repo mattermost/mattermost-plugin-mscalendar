@@ -100,7 +100,10 @@ type Settings struct {
 	UpdateStatusFromOptions string
 	GetConfirmation         bool
 	ReceiveReminders        bool
-	SetCustomStatus         bool
+	// ReceiveEventUpdates enables DMs when an already-notified event changes
+	// (time or subject). Off by default: only new events are notified.
+	ReceiveEventUpdates bool
+	SetCustomStatus     bool
 
 	// Legacy settings
 	UpdateStatus                      bool

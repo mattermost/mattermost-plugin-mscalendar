@@ -19,6 +19,7 @@ import (
 // Expirations are updated when events themselves are updated.
 const ttlAfterEventEnd = 30 * 24 * time.Hour // 30 days
 const defaultEventTTL = 30 * 24 * time.Hour  // 30 days
+const seriesMasterTTL = 365 * 24 * time.Hour // 1 year, refreshed whenever the series changes
 
 type EventMetadata struct {
 	LinkedChannelIDs map[string]struct{}
@@ -105,13 +106,10 @@ func (s *pluginStore) DeleteEventMetadata(eventID string) error {
 
 func (s *pluginStore) StoreUserEvent(mattermostUserID string, event *Event) error {
 	now := time.Now()
-	end := now.Add(defaultEventTTL)
-	if event.Remote.End != nil {
-		end = event.Remote.End.Time().Add(ttlAfterEventEnd)
-		if end.Before(now) {
-			// no point storing expired keys
-			return nil
-		}
+	end := userEventExpiry(event.Remote, now)
+	if end.Before(now) {
+		// no point storing expired keys
+		return nil
 	}
 
 	ttl := int64(end.Sub(now).Seconds())
@@ -145,4 +143,32 @@ func (s *pluginStore) DeleteUserEvent(mattermostUserID, eventID string) error {
 	}).Debugf("store: deleted event.")
 
 	return nil
+}
+
+// userEventExpiry returns when a stored user event should expire.
+//
+// For a recurring series, Graph reports the start/end of the first occurrence,
+// so using that end time would expire (or never store) the record of any
+// long-running series. Later updates to the series would then look like brand
+// new events. Series masters are instead kept until the recurrence ends, or
+// for seriesMasterTTL when the series has no end date.
+func userEventExpiry(event *remote.Event, now time.Time) time.Time {
+	if event == nil {
+		return now.Add(defaultEventTTL)
+	}
+
+	if event.Type == remote.EventTypeSeriesMaster {
+		if r := event.Recurrence; r != nil && r.Range != nil && r.Range.Type == remote.RecurrenceRangeTypeEndDate {
+			if endDate, err := time.Parse("2006-01-02", r.Range.EndDate); err == nil {
+				return endDate.AddDate(0, 0, 1).Add(ttlAfterEventEnd)
+			}
+		}
+		return now.Add(seriesMasterTTL)
+	}
+
+	if event.End != nil {
+		return event.End.Time().Add(ttlAfterEventEnd)
+	}
+
+	return now.Add(defaultEventTTL)
 }

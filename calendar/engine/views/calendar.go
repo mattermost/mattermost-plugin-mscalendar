@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 
@@ -45,7 +44,7 @@ func (tzOpt showTimezoneOption) Apply(event remote.Event, attachment *model.Mess
 	)
 	attachment.Fallback = fmt.Sprintf(
 		"%s\n%s - %s (%s)",
-		attachment.Title,
+		EnsureSubject(event.Subject),
 		event.Start.In(tzOpt.timezone).Time().Format(tf),
 		event.End.In(tzOpt.timezone).Time().Format(tf),
 		tzOpt.timezone,
@@ -86,7 +85,7 @@ func (opt timeFormatOption) Apply(event remote.Event, attachment *model.MessageA
 	}
 
 	attachment.Text = fmt.Sprintf("%s - %s", start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
-	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", attachment.Title, start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
+	attachment.Fallback = fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), start.Time().Format(opt.timeFormat), end.Time().Format(opt.timeFormat))
 }
 
 func TimeFormatOption(timeFormat string, timezone ...string) Option {
@@ -165,13 +164,13 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 		if event.Location != nil && event.Location.DisplayName != "" {
 			fields = append(fields, &model.MessageAttachmentField{
 				Title: "Location",
-				Value: MarkdownToHTMLEntities(event.Location.DisplayName),
+				Value: EscapeMarkdownKeepURLs(event.Location.DisplayName),
 				Short: true,
 			})
 		}
 
 		attachments = append(attachments, &model.MessageAttachment{
-			Title: event.Subject,
+			Title: EscapeMarkdownKeepURLs(EnsureSubject(event.Subject)),
 			// Text:    event.BodyPreview,
 			Text:    fmt.Sprintf("(%s - %s)", event.Start.In(timezone).Time().Format(tf), event.End.In(timezone).Time().Format(tf)),
 			Fields:  fields,
@@ -185,41 +184,6 @@ func RenderDaySummary(events []*remote.Event, timezone string, timeFormat ...str
 func renderTableHeader() string {
 	return `| Time | Subject |
 | :-- | :-- |`
-}
-
-// MarkdownToHTMLEntities converts reserved Markdown characters to their HTML entity equivalents
-func MarkdownToHTMLEntities(input string) string {
-	replacements := map[rune]string{
-		'!':  "&#33;",  // Exclamation Mark
-		'#':  "&#35;",  // Hash
-		'(':  "&#40;",  // Left Parenthesis
-		')':  "&#41;",  // Right Parenthesis
-		'*':  "&#42;",  // Asterisk
-		'+':  "&#43;",  // Plus Sign
-		'-':  "&#45;",  // Dash
-		'.':  "&#46;",  // Period
-		'/':  "&#47;",  // Forward slash
-		':':  "&#58;",  // Colon
-		'<':  "&#60;",  // Less than
-		'>':  "&#62;",  // Greater Than
-		'[':  "&#91;",  // Left Square Bracket
-		'\\': "&#92;",  // Back slash
-		']':  "&#93;",  // Right Square Bracket
-		'_':  "&#95;",  // Underscore
-		'`':  "&#96;",  // Backtick
-		'|':  "&#124;", // Vertical Bar
-		'~':  "&#126;", // Tilde
-	}
-
-	var builder strings.Builder
-	for _, char := range input {
-		if replacement, exists := replacements[char]; exists {
-			builder.WriteString(replacement)
-		} else {
-			builder.WriteRune(char)
-		}
-	}
-	return builder.String()
 }
 
 func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ...string) (string, error) {
@@ -241,7 +205,7 @@ func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ..
 			format = "| All day event | [%s](%s) |"
 		}
 
-		return fmt.Sprintf(format, MarkdownToHTMLEntities(subject), link), nil
+		return fmt.Sprintf(format, EscapeMarkdown(subject), link), nil
 	}
 
 	start := event.Start.In(timeZone).Time().Format(tf)
@@ -252,7 +216,7 @@ func renderEvent(event *remote.Event, asRow bool, timeZone string, timeFormat ..
 		format = "| %s - %s | [%s](%s) |"
 	}
 
-	return fmt.Sprintf(format, start, end, MarkdownToHTMLEntities(subject), link), nil
+	return fmt.Sprintf(format, start, end, EscapeMarkdown(subject), link), nil
 }
 
 func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Option) (*model.MessageAttachment, error) {
@@ -263,7 +227,7 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 	if event.Location != nil && event.Location.DisplayName != "" {
 		fields = append(fields, &model.MessageAttachmentField{
 			Title: "Location",
-			Value: MarkdownToHTMLEntities(event.Location.DisplayName),
+			Value: EscapeMarkdownKeepURLs(event.Location.DisplayName),
 			Short: true,
 		})
 	}
@@ -284,13 +248,19 @@ func RenderEventAsAttachment(event *remote.Event, timezone string, options ...Op
 		})
 	}
 
+	// Mattermost renders a linked title as plain text, where escapes would show.
+	title := EscapeMarkdownKeepURLs(event.Subject)
+	if titleLink != "" {
+		title = event.Subject
+	}
+
 	attachment := &model.MessageAttachment{
-		Title:     MarkdownToHTMLEntities(event.Subject),
+		Title:     title,
 		TitleLink: titleLink,
 		Text:      fmt.Sprintf("%s - %s", event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 		Fields:    fields,
 		Actions:   actions,
-		Fallback:  fmt.Sprintf("%s\n%s - %s", MarkdownToHTMLEntities(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
+		Fallback:  fmt.Sprintf("%s\n%s - %s", EnsureSubject(event.Subject), event.Start.In(timezone).Time().Format(TimeFormat), event.End.In(timezone).Time().Format(TimeFormat)),
 	}
 
 	for _, opt := range options {

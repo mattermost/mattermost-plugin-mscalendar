@@ -60,6 +60,13 @@ func NewSettingsPanel(bot bot.Bot, panelStore settingspanel.PanelStore, settingS
 	))
 	if providerFeatures.EventNotifications {
 		settings = append(settings, NewNotificationsSetting(getCal))
+		settings = append(settings, settingspanel.NewBoolSetting(
+			store.ReceiveEventUpdatesSettingID,
+			"Receive Notifications of Event Updates",
+			"Do you also want to receive a message when the time or subject of an event you were already notified about changes?",
+			NotificationsSettingID,
+			settingStore,
+		))
 	}
 	settings = append(settings, NewDailySummarySetting(
 		settingStore,
